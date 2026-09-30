@@ -12,7 +12,7 @@
 [![Tests](https://img.shields.io/badge/tests-140%20green-00ff41?style=flat-square&labelColor=0a0f1a)]()
 [![Hecho con ❤️](https://img.shields.io/badge/hecho%20con-❤️-ff4d4d?style=flat-square&labelColor=0a0f1a)]()
 
-[▶ Probar demo en vivo](https://mc.46.62.196.151.sslip.io) · [Sitio web](https://conciencia-software.vercel.app) · [Docs](docs/ARCHITECTURE.md) · [Guía de uso](docs/USAGE.md) · [Contribuir](CONTRIBUTING.md)
+[▶ Probar demo en vivo](https://app.conciencia.software) · [Sitio web](https://conciencia.software) · [Docs](docs/ARCHITECTURE.md) · [Guía de uso](docs/USAGE.md) · [Contribuir](CONTRIBUTING.md)
 
 </div>
 
@@ -195,7 +195,7 @@ Referencia CLI completa: [docs/USAGE.md](docs/USAGE.md#4-uso-cli)
 ## 📸 Screenshots
 
 <!-- TODO: agregar screenshots reales (login, dashboard, missions, email, lead hunter) -->
-_Próximamente — mientras tanto, la demo en vivo: https://mc.46.62.196.151.sslip.io_
+_Próximamente — mientras tanto, la demo en vivo: https://app.conciencia.software_
 
 ---
 

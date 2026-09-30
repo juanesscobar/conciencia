@@ -140,6 +140,6 @@ title_slide(BASE / "s-title.png",
             "El web agent-native necesita gobernanza: quién actuó, qué hizo, cuánto costó.")
 title_slide(BASE / "s-close.png",
             "Humans + Agents, mismo web",
-            "Una app WebMCP-enabled:\n· la usa una persona en el navegador\n· la usa ChatGPT con document.modelContext.registerTool\n· la ejecuta una MISIÓN de Conciencia con evidencia y aprobación\n\nDemo live: mc.46.62.196.151.sslip.io/webmcp-demo/",
+            "Una app WebMCP-enabled:\n· la usa una persona en el navegador\n· la usa ChatGPT con document.modelContext.registerTool\n· la ejecuta una MISIÓN de Conciencia con evidencia y aprobación\n\nDemo live: app.conciencia.software/webmcp-demo/",
             "MIT · FastAPI + React · 309 tests green")
 print("DONE")

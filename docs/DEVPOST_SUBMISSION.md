@@ -100,7 +100,11 @@ python -m app.services.webmcp.demo_runner --port 8765   # sirve http://localhost
 
 ### ✅ LIVE (deployada en Hetzner 2026-09-02)
 
-**URL pública: https://mc.46.62.196.151.sslip.io/webmcp-demo/**
+**URL pública: https://app.conciencia.software/webmcp-demo/**
+
+> Nota (2026-09-30): el host `mc.46.62.196.151.sslip.io` dejó de resolver (DNS de `sslip.io` caído).
+> La demo sigue live en el mismo server, ahora bajo el subdominio real `app.conciencia.software`
+> (control plane) y `app.conciencia.software/webmcp-demo/` (app WebMCP). Actualizar el formulario.
 
 - Mismo HTTPS/dominio que el control plane (Let's Encrypt válido) — sin cert nuevo ni puerto extra.
 - La página registra tools WebMCP estándar (`document.modelContext.registerTool`: get_status,
@@ -122,8 +126,8 @@ Opciones alternativas de hosting (si querés una URL dedicada):
   --port $PORT` (Render inyecta PORT; ajustar el runner para leerlo).
 - **Vercel**: `vercel.json` con handler ASGI (FastAPI) para `demo_app.py`.
 - **Railway/Fly.io**: mismo comando uvicorn.
-- **Hetzner** (ya tenés server + sslip.io): servir `demo_app.py` en un puerto + reverse
-  proxy nginx (patrón ya usado con `mc.46.62.196.151.sslip.io`).
+- **Hetzner** (ya tenés server): servir `demo_app.py` en un puerto + reverse
+  proxy nginx (patrón ya usado con `app.conciencia.software`).
 
 ⚠️ La demo usa estado EN MEMORIA por proceso — suficiente para el demo; si se deploya con
 >1 réplica, cada una tiene su estado. Para el video y los jueces está bien.

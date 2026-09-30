@@ -12,7 +12,7 @@
 [![Tests](https://img.shields.io/badge/tests-140%20green-00ff41?style=flat-square&labelColor=0a0f1a)]()
 [![Made with ❤️](https://img.shields.io/badge/made%20with-❤️-ff4d4d?style=flat-square&labelColor=0a0f1a)]()
 
-[▶ Try the live demo](https://mc.46.62.196.151.sslip.io) · [Website](https://conciencia-software.vercel.app) · [Docs](docs/ARCHITECTURE.md) · [Usage guide](docs/USAGE.md) · [Contributing](CONTRIBUTING.md)
+[▶ Try the live demo](https://app.conciencia.software) · [Website](https://conciencia.software) · [Docs](docs/ARCHITECTURE.md) · [Usage guide](docs/USAGE.md) · [Contributing](CONTRIBUTING.md)
 
 > 🏆 **WebMCP Challenge (Devpost)** — Conciencia es un *control plane* para el web
 > agent-native: misiones que ejecutan sobre apps WebMCP-enabled con evidencia,
@@ -211,7 +211,7 @@ Full CLI reference: [docs/USAGE.md](docs/USAGE.md#4-uso-cli)
 ## 📸 Screenshots
 
 <!-- TODO: add real screenshots (login, dashboard, missions, email, lead hunter) -->
-_Coming soon — see the live demo meanwhile: https://mc.46.62.196.151.sslip.io_
+_Coming soon — see the live demo meanwhile: https://app.conciencia.software_
 
 ---
 
