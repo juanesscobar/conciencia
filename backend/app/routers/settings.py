@@ -28,7 +28,7 @@ router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
 SENSITIVE_KEYS = {
     "LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-    "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "GITHUB_TOKEN", "RESEND_API_KEY", "SMTP_PASS",
+    "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "NEBIUS_API_KEY", "GITHUB_TOKEN", "RESEND_API_KEY", "SMTP_PASS",
 }
 VISIBLE_KEYS = {
     "LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL", "LLM_FALLBACK_PROVIDERS",
@@ -193,6 +193,11 @@ def get_providers_status(
             "configured": bool(os.getenv("OPENROUTER_API_KEY") or _db_setting("OPENROUTER_API_KEY")),
             "default_model": "deepseek/deepseek-chat",
             "default_base_url": "https://openrouter.ai/api/v1",
+        },
+        "nebius": {
+            "configured": bool(os.getenv("NEBIUS_API_KEY") or _db_setting("NEBIUS_API_KEY")),
+            "default_model": "nvidia/Nemotron-3.5-Lightning",
+            "default_base_url": "https://api.tokenfactory.nebius.com/v1",
         },
     }
 

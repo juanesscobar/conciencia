@@ -11,6 +11,7 @@ from .providers import (
     GoogleAdapter,
     OllamaAdapter,
     OpenRouterAdapter,
+    NebiusAdapter,
 )
 from .cost_tracker import CostTracker
 
@@ -23,6 +24,7 @@ PROVIDER_REGISTRY: Dict[str, ProviderAdapter] = {
     "google": GoogleAdapter(),
     "ollama": OllamaAdapter(),
     "openrouter": OpenRouterAdapter(),
+    "nebius": NebiusAdapter(),
 }
 
 

@@ -52,6 +52,7 @@ class AgentProvider(str, enum.Enum):
     GOOGLE = "google"
     OLLAMA = "ollama"
     OPENROUTER = "openrouter"
+    NEBIUS = "nebius"
 
 class Agent(Base):
     __tablename__ = "agents"

@@ -9,6 +9,7 @@ const PROVIDERS = [
   { id: 'anthropic', label: 'Anthropic', defaultModel: 'claude-sonnet-4-20250514', defaultBase: '', envKey: 'ANTHROPIC_API_KEY' },
   { id: 'google', label: 'Google', defaultModel: 'gemini-2.0-flash', defaultBase: 'https://generativelanguage.googleapis.com/v1beta/openai', envKey: 'GOOGLE_API_KEY' },
   { id: 'openrouter', label: 'OpenRouter', defaultModel: 'deepseek/deepseek-chat', defaultBase: 'https://openrouter.ai/api/v1', envKey: 'OPENROUTER_API_KEY' },
+  { id: 'nebius', label: 'Nebius Token Factory', defaultModel: 'nvidia/Nemotron-3.5-Lightning', defaultBase: 'https://api.tokenfactory.nebius.com/v1', envKey: 'NEBIUS_API_KEY' },
   { id: 'ollama', label: 'Ollama (local)', defaultModel: 'llama3.2', defaultBase: 'http://localhost:11434/v1', envKey: '' },
 ]
 
