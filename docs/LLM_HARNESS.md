@@ -72,10 +72,9 @@ O vía capa de compatibilidad: `run_agent("dev", system_prompt, task, context)`.
 
 `provider="nebius"` usa el endpoint OpenAI-compatible
 `https://api.tokenfactory.nebius.com/v1` con `NEBIUS_API_KEY`. El modelo por
-defecto es `nvidia/Nemotron-3.5-Lightning` (30B MoE, 3B activos, 1M de contexto,
+defecto es `nvidia/Nemotron-3_5-Lightning` (30B MoE, 3B activos, 1M de contexto,
 $0.06/1M input y $0.24/1M output). También están en el pricing:
-`nvidia/Nemotron-3-Nano-30B-A3B`, `nvidia/Nemotron-3.5-Super-VL` y
-`nvidia/Nemotron-3-Ultra-550b-a55b`.
+`nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B`, `nvidia/Nemotron-3-Ultra-550b-a55b`.
 
 ## 5. Principios (harness engineering)
 

@@ -86,7 +86,7 @@ def get_config(provider: Optional[str] = None, model: Optional[str] = None) -> d
         "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.0-flash"},
         "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat"},
         "ollama": {"base_url": "http://localhost:11434/v1", "model": "llama3.2"},
-        "nebius": {"base_url": "https://api.tokenfactory.nebius.com/v1", "model": "nvidia/Nemotron-3.5-Lightning"},
+        "nebius": {"base_url": "https://api.tokenfactory.nebius.com/v1", "model": "nvidia/Nemotron-3_5-Lightning"},
     }
 
     provider_defaults = defaults.get(active_provider, defaults["deepseek"])
@@ -237,7 +237,7 @@ def test_connection(provider: Optional[str] = None, api_key: Optional[str] = Non
         "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.0-flash"},
         "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat"},
         "ollama": {"base_url": "http://localhost:11434/v1", "model": "llama3.2"},
-        "nebius": {"base_url": "https://api.tokenfactory.nebius.com/v1", "model": "nvidia/Nemotron-3.5-Lightning"},
+        "nebius": {"base_url": "https://api.tokenfactory.nebius.com/v1", "model": "nvidia/Nemotron-3_5-Lightning"},
     }
 
     provider_defaults = defaults.get(provider, defaults["deepseek"])

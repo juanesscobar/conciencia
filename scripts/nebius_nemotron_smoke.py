@@ -6,7 +6,7 @@ Writes a JSON evidence file with the request shape, latency and token usage.
 
 Usage:
     python scripts/nebius_nemotron_smoke.py \
-        --model nvidia/Nemotron-3.5-Lightning \
+        --model nvidia/Nemotron-3_5-Lightning \
         --out evidence/nebius/nemotron-smoke.json
 """
 
@@ -24,7 +24,7 @@ BASE_URL = "https://api.tokenfactory.nebius.com/v1/"
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="nvidia/Nemotron-3.5-Lightning")
+    parser.add_argument("--model", default="nvidia/Nemotron-3_5-Lightning")
     parser.add_argument("--prompt", default="Answer in one sentence: what does an approval gate protect in an AI agent workflow?")
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--temperature", type=float, default=0.0)

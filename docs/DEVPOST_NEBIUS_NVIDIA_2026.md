@@ -163,7 +163,7 @@ token optimization and cost tracking.
 For this hackathon we added a **Nebius Token Factory adapter**
 (`provider="nebius"`) pointing at the OpenAI-compatible endpoint
 `https://api.tokenfactory.nebius.com/v1` with
-`nvidia/Nemotron-3.5-Lightning` as the default model. We also added Nemotron pricing
+`nvidia/Nemotron-3_5-Lightning` as the default model. We also added Nemotron pricing
 (Nano, Lightning, Super VL and Ultra), exposed the provider in Settings, and added
 tests for registry, defaults, cost calculation and request shape. A standalone smoke
 script captures the request, returned model, finish reason, token usage and latency
@@ -241,7 +241,7 @@ Guion sugerido:
 | 2:50–3:00 | Cierre | Repo, licencia, URL. |
 
 Reglas de grabación: nada de API keys en pantalla; usar cuenta demo; mostrar el modelo
-`nvidia/Nemotron-3.5-Lightning` y el proveedor `nebius`; cerrar con la evidencia.
+`nvidia/Nemotron-3_5-Lightning` y el proveedor `nebius`; cerrar con la evidencia.
 
 ### 4.6 Feedback on Nebius / NVIDIA
 
@@ -297,7 +297,7 @@ migración vLLM self-hosted → Token Factory manteniendo el mismo contrato.
   ```powershell
   cd C:\Users\juane\.openclaw\workspace\mission-control
   python scripts/nebius_nemotron_smoke.py `
-    --model nvidia/Nemotron-3.5-Lightning `
+    --model nvidia/Nemotron-3_5-Lightning `
     --out evidence/nebius/nemotron-smoke.json
   ```
 - [ ] Verificar que `model_returned` sea Nemotron y que el JSON no contenga la key.

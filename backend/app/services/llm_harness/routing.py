@@ -116,7 +116,7 @@ def _route_by_latency(
         "google": "gemini-2.0-flash",
         "ollama": "llama3.2",
         "openrouter": "deepseek/deepseek-chat",
-        "nebius": "nvidia/Nemotron-3.5-Lightning",
+        "nebius": "nvidia/Nemotron-3_5-Lightning",
     }
 
     for provider_name in providers:
@@ -183,7 +183,7 @@ def _route_balanced(
             "google": "gemini-2.0-flash",
             "openrouter": "deepseek/deepseek-chat",
             "ollama": "llama3.2",
-            "nebius": "nvidia/Nemotron-3.5-Lightning",
+            "nebius": "nvidia/Nemotron-3_5-Lightning",
         }
 
         for provider_name in ["deepseek", "openai", "google", "anthropic", "openrouter", "nebius", "ollama"]:

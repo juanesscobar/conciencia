@@ -17,14 +17,13 @@ class NebiusAdapter(ProviderAdapter):
     """Nebius Token Factory provider adapter (NVIDIA Nemotron lineup)."""
 
     provider_name = "nebius"
-    default_model = "nvidia/Nemotron-3.5-Lightning"
+    default_model = "nvidia/Nemotron-3_5-Lightning"
     default_base_url = "https://api.tokenfactory.nebius.com/v1"
 
     # USD per 1M tokens, from Nebius Token Factory's public Nemotron pricing.
     PRICING = {
-        "nvidia/Nemotron-3.5-Lightning": {"input": 0.06, "output": 0.24},
-        "nvidia/Nemotron-3-Nano-30B-A3B": {"input": 0.06, "output": 0.24},
-        "nvidia/Nemotron-3.5-Super-VL": {"input": 0.30, "output": 0.90},
+        "nvidia/Nemotron-3_5-Lightning": {"input": 0.06, "output": 0.24},
+        "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B": {"input": 0.06, "output": 0.24},
         "nvidia/Nemotron-3-Ultra-550b-a55b": {"input": 1.00, "output": 3.00},
     }
 

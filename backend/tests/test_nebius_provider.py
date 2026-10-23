@@ -15,14 +15,14 @@ def test_nebius_is_registered():
 def test_nebius_defaults_point_to_token_factory():
     adapter = NebiusAdapter()
     assert adapter.default_base_url == "https://api.tokenfactory.nebius.com/v1"
-    assert adapter.default_model == "nvidia/Nemotron-3.5-Lightning"
+    assert adapter.default_model == "nvidia/Nemotron-3_5-Lightning"
 
 
 def test_nebius_cost_uses_public_nemotron_pricing():
     adapter = NebiusAdapter()
     usage = UsageMetrics(prompt_tokens=1_000_000, completion_tokens=1_000_000)
     # Lightning: $0.06 input + $0.24 output per 1M tokens.
-    assert adapter.calculate_cost(usage, "nvidia/Nemotron-3.5-Lightning") == 0.30
+    assert adapter.calculate_cost(usage, "nvidia/Nemotron-3_5-Lightning") == 0.30
 
 
 def test_nebius_execute_sends_openai_compatible_request(monkeypatch):
@@ -46,14 +46,14 @@ def test_nebius_execute_sends_openai_compatible_request(monkeypatch):
 
     result = NebiusAdapter().execute(
         messages=[{"role": "user", "content": "ping"}],
-        model="nvidia/Nemotron-3.5-Lightning",
+        model="nvidia/Nemotron-3_5-Lightning",
         api_key="test-key",
     )
 
     assert result.output == "OK"
     assert result.provider == "nebius"
-    assert result.model == "nvidia/Nemotron-3.5-Lightning"
+    assert result.model == "nvidia/Nemotron-3_5-Lightning"
     assert result.usage.prompt_tokens == 10
     assert result.usage.completion_tokens == 5
-    assert calls["model"] == "nvidia/Nemotron-3.5-Lightning"
+    assert calls["model"] == "nvidia/Nemotron-3_5-Lightning"
     assert calls["client"]["base_url"] == "https://api.tokenfactory.nebius.com/v1"

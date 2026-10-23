@@ -196,7 +196,7 @@ def get_providers_status(
         },
         "nebius": {
             "configured": bool(os.getenv("NEBIUS_API_KEY") or _db_setting("NEBIUS_API_KEY")),
-            "default_model": "nvidia/Nemotron-3.5-Lightning",
+            "default_model": "nvidia/Nemotron-3_5-Lightning",
             "default_base_url": "https://api.tokenfactory.nebius.com/v1",
         },
     }
