@@ -29,6 +29,7 @@ def main() -> int:
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--out", default="evidence/nebius/nemotron-smoke.json")
+    parser.add_argument("--list-models", action="store_true", help="List model IDs exposed by the endpoint and exit")
     args = parser.parse_args()
 
     api_key = os.getenv("NEBIUS_API_KEY", "").strip()
@@ -43,6 +44,12 @@ def main() -> int:
         return 2
 
     client = OpenAI(api_key=api_key, base_url=BASE_URL, timeout=60)
+
+    if args.list_models:
+        for model in client.models.list().data:
+            print(model.id)
+        return 0
+
     started = time.perf_counter()
     response = client.chat.completions.create(
         model=args.model,

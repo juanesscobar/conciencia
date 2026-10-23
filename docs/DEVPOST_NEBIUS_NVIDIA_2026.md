@@ -289,6 +289,10 @@ migración vLLM self-hosted → Token Factory manteniendo el mismo contrato.
 ### Viernes 23 / sábado 24 — cerrar la elegibilidad
 
 - [ ] Cargar `NEBIUS_API_KEY` por el mecanismo de secretos enmascarados del host.
+- [ ] Verificar el ID exacto del modelo contra el endpoint:
+  ```powershell
+  python scripts/nebius_nemotron_smoke.py --list-models
+  ```
 - [ ] Ejecutar:
   ```powershell
   cd C:\Users\juane\.openclaw\workspace\mission-control
