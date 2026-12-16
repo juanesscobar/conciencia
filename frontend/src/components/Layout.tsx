@@ -14,6 +14,7 @@ const navigation = [
   {
     section: 'OPERATE',
     items: [
+      { name: 'Overview', href: '/overview', icon: '◉' },
       { name: 'Mission Control', href: '/', icon: '◉' },
       { name: 'Missions', href: '/projects', icon: '▣' },
       { name: 'Tasks', href: '/tasks', icon: '☑' },

@@ -20,6 +20,7 @@ import Leads from './pages/Leads'
 import Email from './pages/Email'
 import Settings from './pages/Settings'
 import Login from './pages/Login'
+import Overview from './pages/Overview'
 
 function AppShell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth()
@@ -50,6 +51,7 @@ function App() {
         element={isAuthenticated ? <Navigate to="/" replace /> : <Login />}
       />
       <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/overview" element={<ProtectedRoute><Overview /></ProtectedRoute>} />
       <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
       <Route path="/projects/:id" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
       <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
