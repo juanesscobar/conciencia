@@ -250,6 +250,18 @@ def run_mission(db: Session, mission: Mission) -> MissionRun:
                 budget_service.release(db, reservation_id, note=f"run exception: {e}")
             except Exception:  # noqa: BLE001
                 log.warning("budget release failed", exc_info=True)
+    except KeyboardInterrupt:
+        log.warning("Mission run interrupted")
+        run.status = "failed"
+        run.error = "interrupted"
+        mission.status = "failed"
+        db.commit()
+        if reservation_id:
+            try:
+                budget_service.release(db, reservation_id, note="run interrupted")
+            except Exception:  # noqa: BLE001
+                log.warning("budget release failed", exc_info=True)
+        raise
 
     db.refresh(run)
     db.refresh(mission)
