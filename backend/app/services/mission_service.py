@@ -138,7 +138,11 @@ def plan_mission(db: Session, mission: Mission) -> Mission:
 
 
 def run_mission(db: Session, mission: Mission) -> MissionRun:
-    """Ejecuta la misión: crea MissionRun + corre el workflow (sincrónico)."""
+    """Ejecuta la misión: crea MissionRun + corre el workflow (sincrónico).
+
+    CP-001.04: budget_service wiring - authorize before execution, commit actual cost
+    after the run, release on failure; denied budget stops before provider spend.
+    """
     if mission.status in ("running", "waiting_approval"):
         raise ValueError(
             f"La misión ya tiene una ejecución activa (status={mission.status})"
@@ -150,10 +154,50 @@ def run_mission(db: Session, mission: Mission) -> MissionRun:
     if not wf:
         raise ValueError(f"Workflow no encontrado: {mission.workflow_id}")
 
+    from app.services import budget_service
+
+    budget_dict = mission.budget or {}
+    estimate_usd = 0.0
+    for key in ("estimate_usd", "estimated_usd", "estimated_cost_usd"):
+        raw_value = budget_dict.get(key)
+        if raw_value not in (None, ""):
+            try:
+                estimate_usd = max(0.0, float(raw_value))
+            except (TypeError, ValueError):
+                estimate_usd = 0.0
+            break
+
     run = MissionRun(mission_id=mission.id, status="running")
     db.add(run)
     db.commit()
     db.refresh(run)
+
+    reservation_id = None
+    try:
+        reservation = budget_service.authorize(
+            db,
+            mission.id,
+            estimate_usd,
+            idempotency_key=f"mission-run:{mission.id}:{run.id}",
+            note=f"authorize run {run.id}",
+        )
+        reservation_id = reservation["id"]
+    except budget_service.BudgetDenied as e:
+        run.status = "failed"
+        run.error = f"budget_denied: {e}"
+        mission.status = "waiting_approval"
+        db.commit()
+        db.refresh(run)
+        db.refresh(mission)
+        return run
+    except budget_service.BudgetError as e:
+        run.status = "failed"
+        run.error = f"budget_error: {e}"
+        mission.status = "failed"
+        db.commit()
+        db.refresh(run)
+        db.refresh(mission)
+        return run
 
     mission.status = "running"
     mission.started_at = datetime.utcnow()
@@ -168,16 +212,13 @@ def run_mission(db: Session, mission: Mission) -> MissionRun:
         )
         _sync_mission_run(db, mission, run, wf_run, mission_ctx)
 
-        # Fase I: extraer Signals (marcadores SIGNAL:/EVIDENCE:) al completar
         if run.status == "completed":
             try:
                 from app.services import signal_service
 
                 signal_service.extract_from_mission(db, mission, mission_run=run)
-            except Exception:  # noqa: BLE001 — la extracción nunca rompe el run
+            except Exception:  # noqa: BLE001
                 log.warning("signal extraction failed", exc_info=True)
-        # Fase K: promover evidencia WebMCP (steps webmcp) a Signal+Evidence
-        # (también mientras espera aprobación — la evidencia ya está en step_results)
         if run.status in ("completed", "waiting_approval"):
             try:
                 from app.services.webmcp import promote_step_evidence
@@ -185,17 +226,34 @@ def run_mission(db: Session, mission: Mission) -> MissionRun:
                 promote_step_evidence(db, mission, wf_run)
             except Exception:  # noqa: BLE001
                 log.warning("webmcp evidence promotion failed", exc_info=True)
-    except Exception as e:  # noqa: BLE001 — registro y estado failed
+
+        if reservation_id:
+            actual = 0.0
+            cost = run.cost_usd or {}
+            if isinstance(cost, dict):
+                try:
+                    actual = max(0.0, float(cost.get("total", 0.0) or 0.0))
+                except (TypeError, ValueError):
+                    actual = 0.0
+            if run.status == "failed":
+                budget_service.release(db, reservation_id, note="mission run failed")
+            else:
+                budget_service.commit(db, reservation_id, actual, note=f"run {run.id} status={run.status}")
+    except Exception as e:  # noqa: BLE001
         log.exception("Mission run failed")
         run.status = "failed"
         run.error = str(e)
         mission.status = "failed"
         db.commit()
+        if reservation_id:
+            try:
+                budget_service.release(db, reservation_id, note=f"run exception: {e}")
+            except Exception:  # noqa: BLE001
+                log.warning("budget release failed", exc_info=True)
 
     db.refresh(run)
     db.refresh(mission)
     return run
-
 
 def approve_mission_step(db: Session, mission_id: str, step_index: int, approved: bool = True) -> MissionRun:
     """Aprueba/rechaza el step waiting_approval actual del workflow de la misión."""

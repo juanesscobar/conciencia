@@ -21,6 +21,7 @@ import Email from './pages/Email'
 import Settings from './pages/Settings'
 import Login from './pages/Login'
 import Overview from './pages/Overview'
+import Cia from './pages/Cia'
 
 function AppShell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth()
@@ -52,6 +53,7 @@ function App() {
       />
       <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/overview" element={<ProtectedRoute><Overview /></ProtectedRoute>} />
+      <Route path="/cia" element={<ProtectedRoute><Cia /></ProtectedRoute>} />
       <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
       <Route path="/projects/:id" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
       <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />

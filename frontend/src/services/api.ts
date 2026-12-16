@@ -257,3 +257,9 @@ export const systemApi = {
   health: () => api.get('/health'),
   info: () => api.get('/api/v1/system/info'),
 }
+
+export const ciaApi = {
+  overview: () => api.get('/api/v1/cia/overview'),
+  leadhunter: (params?: any) => api.get('/api/v1/cia/leadhunter', { params }),
+  campaigns: () => api.get('/api/v1/cia/campaigns'),
+}

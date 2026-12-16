@@ -198,7 +198,14 @@ export default function Dashboard() {
       {/* LEVEL 2 — WHAT IS HAPPENING: agentes trabajando */}
       <div className="mb-8">
         <SectionTitle label="AGENTS_WORKING" />
-        <AgentOffice />
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs font-mono text-gray-400 hover:text-primary-400">
+            Mostrar vista oficina de agentes (opcional)
+          </summary>
+          <div className="mt-3">
+            <AgentOffice />
+          </div>
+        </details>
       </div>
 
       {/* LEVEL 2 — métricas + actividad */}
