@@ -21,6 +21,7 @@ from app.models.commercial_opportunity import (
     CommercialOpportunity,
     COMMERCIAL_STAGES,
     VERIFICATION_LEVELS,
+    RECORD_TYPES,
 )
 
 router = APIRouter(
@@ -41,6 +42,7 @@ class OpportunityCreate(BaseModel):
     business_unit: Optional[str] = None
     product_service: Optional[str] = None
     source: str = "owner_declared"
+    record_type: str = "sales_opportunity"
     stage: str = "NEW_INQUIRY"
     value_potential: Optional[float] = None
     currency: str = "PYG"
@@ -62,6 +64,7 @@ class OpportunityUpdate(BaseModel):
     business_unit: Optional[str] = None
     product_service: Optional[str] = None
     source: Optional[str] = None
+    record_type: Optional[str] = None
     stage: Optional[str] = None
     value_potential: Optional[float] = None
     currency: Optional[str] = None
@@ -111,6 +114,8 @@ def create_opportunity(req: OpportunityCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=422, detail=f"stage must be one of {COMMERCIAL_STAGES}")
     if req.verification_level not in VERIFICATION_LEVELS:
         raise HTTPException(status_code=422, detail=f"verification_level must be one of {VERIFICATION_LEVELS}")
+    if req.record_type not in RECORD_TYPES:
+        raise HTTPException(status_code=422, detail=f"record_type must be one of {RECORD_TYPES}")
     if req.business_unit and req.business_unit not in UNITS:
         raise HTTPException(status_code=422, detail=f"business_unit must be one of {sorted(UNITS)}")
     obj = CommercialOpportunity(
@@ -122,6 +127,7 @@ def create_opportunity(req: OpportunityCreate, db: Session = Depends(get_db)):
         business_unit=req.business_unit,
         product_service=req.product_service,
         source=req.source,
+        record_type=req.record_type,
         stage=req.stage,
         value_potential=req.value_potential,
         currency=req.currency,
@@ -187,6 +193,8 @@ def update_opportunity(ident: str, req: OpportunityUpdate, db: Session = Depends
             obj.stage_history = hist
     if "verification_level" in data and data["verification_level"] not in VERIFICATION_LEVELS:
         raise HTTPException(status_code=422, detail=f"verification_level must be one of {VERIFICATION_LEVELS}")
+    if "record_type" in data and data["record_type"] not in RECORD_TYPES:
+        raise HTTPException(status_code=422, detail=f"record_type must be one of {RECORD_TYPES}")
     if "business_unit" in data and data["business_unit"] and data["business_unit"] not in UNITS:
         raise HTTPException(status_code=422, detail=f"business_unit must be one of {sorted(UNITS)}")
     if "follow_up_date" in data:
@@ -213,10 +221,16 @@ def add_evidence(ident: str, ev: EvidenceIn, db: Session = Depends(get_db)):
 def pipeline_summary(db: Session = Depends(get_db)):
     rows = db.query(CommercialOpportunity).all()
     by_stage = {s: 0 for s in COMMERCIAL_STAGES}
+    by_record_type = {r: 0 for r in RECORD_TYPES}
     by_unit = {}
     value_by_stage = {s: 0.0 for s in COMMERCIAL_STAGES}
+    sales_by_stage = {s: 0 for s in COMMERCIAL_STAGES}
     for r in rows:
+        rt = r.record_type or "sales_opportunity"
+        by_record_type[rt] = by_record_type.get(rt, 0) + 1
         by_stage[r.stage] = by_stage.get(r.stage, 0) + 1
+        if rt == "sales_opportunity":
+            sales_by_stage[r.stage] = sales_by_stage.get(r.stage, 0) + 1
         by_unit.setdefault(r.business_unit or "UNKNOWN", {"count": 0, "value_potential": 0.0})
         by_unit[r.business_unit or "UNKNOWN"]["count"] += 1
         if r.value_potential:
@@ -225,8 +239,11 @@ def pipeline_summary(db: Session = Depends(get_db)):
     return {
         "total": len(rows),
         "by_stage": by_stage,
+        "sales_by_stage": sales_by_stage,
+        "by_record_type": by_record_type,
         "value_by_stage": value_by_stage,
         "by_business_unit": by_unit,
         "stages": COMMERCIAL_STAGES,
-        "note": "UNKNOWN/empty fields are not estimated. Declared opportunities are not advertising-attributed conversions.",
+        "record_types": RECORD_TYPES,
+        "note": "Only record_type=sales_opportunity counts as sales pipeline. Suppliers and market opportunities are not sales leads. UNKNOWN/empty fields are not estimated. Declared opportunities are not advertising-attributed conversions.",
     }

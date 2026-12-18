@@ -28,6 +28,14 @@ VERIFICATION_LEVELS = [
     "VERIFIED",
 ]
 
+RECORD_TYPES = [
+    "sales_opportunity",
+    "provisional_inquiry",
+    "historical_client",
+    "supplier",
+    "market_opportunity",
+]
+
 
 class CommercialOpportunity(Base):
     __tablename__ = "commercial_opportunities"
@@ -43,6 +51,7 @@ class CommercialOpportunity(Base):
     business_unit = Column(String, nullable=True, index=True)
     product_service = Column(String, nullable=True)
     source = Column(String, nullable=False, default="owner_declared", index=True)
+    record_type = Column(String, nullable=False, default="sales_opportunity", index=True)
     stage = Column(String, nullable=False, default="NEW_INQUIRY", index=True)
 
     value_potential = Column(Float, nullable=True)
@@ -74,6 +83,7 @@ class CommercialOpportunity(Base):
             "business_unit": self.business_unit,
             "product_service": self.product_service,
             "source": self.source,
+            "record_type": self.record_type or "sales_opportunity",
             "stage": self.stage,
             "value_potential": self.value_potential,
             "currency": self.currency,

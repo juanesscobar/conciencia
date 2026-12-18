@@ -3,6 +3,7 @@ import { api } from '../services/api'
 
 const STAGES = ['NEW_INQUIRY', 'CONTACTED', 'QUALIFIED', 'PROPOSAL', 'NEGOTIATION', 'RESERVED', 'WON', 'LOST']
 const UNITS = ['MARKET_PERSONALIZADOS', 'MARKET_IMPRESIONES', 'CONCIENCIA', 'UNKNOWN']
+const RECORD_TYPES = ['sales_opportunity', 'provisional_inquiry', 'historical_client', 'supplier', 'market_opportunity']
 
 function errMsg(e: any): string {
   return e?.response?.data?.detail || e?.message || 'Error desconocido'
@@ -19,6 +20,7 @@ export default function Commercial() {
     business_unit: 'MARKET_IMPRESIONES',
     product_service: '',
     source: 'owner_declared',
+    record_type: 'sales_opportunity',
     phone: '',
     email: '',
     next_action: '',
@@ -48,7 +50,7 @@ export default function Commercial() {
       payload.stage = 'NEW_INQUIRY'
       const res = await api.post('/api/v1/commercial/opportunities', payload)
       setOk(`Oportunidad ${res.data.internal_code} registrada.`)
-      setForm({ client_ref: '', business_unit: form.business_unit, product_service: '', source: 'owner_declared', phone: '', email: '', next_action: '', verification_level: 'OWNER_DECLARED' })
+      setForm({ client_ref: '', business_unit: form.business_unit, product_service: '', source: 'owner_declared', record_type: 'sales_opportunity', phone: '', email: '', next_action: '', verification_level: 'OWNER_DECLARED' })
       await load()
     } catch (e) { setError(errMsg(e)) }
   }
@@ -97,6 +99,12 @@ export default function Commercial() {
             <input className="mt-1 w-full bg-bg-900 border border-bg-700 px-2 py-1 text-sm" value={form.source}
               onChange={(e) => setForm({ ...form, source: e.target.value })} />
           </label>
+          <label className="text-xs text-gray-400">Tipo de registro
+            <select className="mt-1 w-full bg-bg-900 border border-bg-700 px-2 py-1 text-sm" value={form.record_type}
+              onChange={(e) => setForm({ ...form, record_type: e.target.value })}>
+              {RECORD_TYPES.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
           <label className="text-xs text-gray-400">Teléfono (opcional)
             <input className="mt-1 w-full bg-bg-900 border border-bg-700 px-2 py-1 text-sm" value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })} />
@@ -127,6 +135,7 @@ export default function Commercial() {
             <div key={s} className="hack-card p-3">
               <p className="text-[10px] font-mono text-gray-500">{s}</p>
               <p className="text-xl font-bold text-primary-400">{summary.by_stage?.[s] ?? 0}</p>
+              <p className="text-[10px] text-gray-600 font-mono">ventas: {summary.sales_by_stage?.[s] ?? 0}</p>
             </div>
           ))}
         </div>
@@ -139,7 +148,7 @@ export default function Commercial() {
             <thead>
               <tr className="text-left text-gray-500 border-b border-bg-700">
                 <th className="py-1 pr-2">Código</th><th className="pr-2">Cliente / ref</th><th className="pr-2">Unidad</th>
-                <th className="pr-2">Producto</th><th className="pr-2">Fuente</th><th className="pr-2">Verificación</th><th className="pr-2">Etapa</th>
+                <th className="pr-2">Producto</th><th className="pr-2">Tipo</th><th className="pr-2">Fuente</th><th className="pr-2">Verificación</th><th className="pr-2">Etapa</th>
               </tr>
             </thead>
             <tbody>
@@ -149,6 +158,7 @@ export default function Commercial() {
                   <td className="pr-2">{o.client_ref || 'UNKNOWN'}</td>
                   <td className="pr-2 font-mono text-[10px]">{o.business_unit || 'UNKNOWN'}</td>
                   <td className="pr-2">{o.product_service || 'UNKNOWN'}</td>
+                  <td className="pr-2 font-mono text-[10px]">{o.record_type || 'sales_opportunity'}</td>
                   <td className="pr-2">{o.source}</td>
                   <td className="pr-2 font-mono text-[10px]">{o.verification_level}</td>
                   <td className="pr-2">

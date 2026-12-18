@@ -83,3 +83,23 @@ def test_evidence_and_pipeline_summary(client, auth_headers):
 def test_requires_auth(client):
     r = client.get("/api/v1/commercial/opportunities")
     assert r.status_code in (401, 403)
+
+
+def test_record_type_classification_and_sales_summary(client, auth_headers):
+    # supplier / market / historical are not sales pipeline
+    for code, rt in [("OPP-SUP", "supplier"), ("OPP-MKT", "market_opportunity"), ("OPP-HIS", "historical_client")]:
+        r = _create(client, auth_headers, internal_code=code, client_ref=rt, record_type=rt)
+        assert r.status_code == 201, r.text
+        assert r.json()["record_type"] == rt
+    bad = _create(client, auth_headers, client_ref="X", record_type="not_a_type")
+    assert bad.status_code == 422
+    sale = _create(client, auth_headers, internal_code="OPP-SALE", client_ref="Carteleria", record_type="sales_opportunity",
+                   business_unit="MARKET_PERSONALIZADOS").json()
+    assert sale["record_type"] == "sales_opportunity"
+    upd = client.patch(f"/api/v1/commercial/opportunities/{sale['id']}", headers=auth_headers, json={"record_type": "supplier"})
+    assert upd.status_code == 200 and upd.json()["record_type"] == "supplier"
+    summ = client.get("/api/v1/commercial/pipeline/summary", headers=auth_headers).json()
+    assert summ["by_record_type"]["supplier"] >= 1
+    assert "sales_by_stage" in summ
+    assert sum(summ["sales_by_stage"].values()) <= summ["total"]
+
