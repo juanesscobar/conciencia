@@ -67,6 +67,7 @@ class CommercialOpportunity(Base):
     notes = Column(Text, nullable=True)
 
     lead_id = Column(String, nullable=True, index=True)
+    tracking_ref = Column(String, nullable=True, index=True)
     stage_history = Column(JSON, nullable=True, default=list)
 
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -95,6 +96,7 @@ class CommercialOpportunity(Base):
             "evidence": self.evidence or [],
             "notes": self.notes,
             "lead_id": self.lead_id,
+            "tracking_ref": self.tracking_ref,
             "stage_history": self.stage_history or [],
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,

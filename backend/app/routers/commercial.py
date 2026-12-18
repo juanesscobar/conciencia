@@ -54,6 +54,7 @@ class OpportunityCreate(BaseModel):
     evidence: Optional[List[dict]] = None
     notes: Optional[str] = None
     lead_id: Optional[str] = None
+    tracking_ref: Optional[str] = None
 
 
 class OpportunityUpdate(BaseModel):
@@ -75,6 +76,7 @@ class OpportunityUpdate(BaseModel):
     attribution: Optional[dict] = None
     notes: Optional[str] = None
     lead_id: Optional[str] = None
+    tracking_ref: Optional[str] = None
 
 
 class EvidenceIn(BaseModel):
@@ -139,6 +141,7 @@ def create_opportunity(req: OpportunityCreate, db: Session = Depends(get_db)):
         evidence=req.evidence or [],
         notes=req.notes,
         lead_id=req.lead_id,
+        tracking_ref=req.tracking_ref,
         stage_history=[{"stage": req.stage, "at": datetime.utcnow().isoformat(), "note": "created"}],
     )
     db.add(obj)
@@ -153,6 +156,7 @@ def list_opportunities(
     business_unit: Optional[str] = Query(default=None),
     verification_level: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
+    ref: Optional[str] = Query(default=None),
     limit: int = Query(default=200, le=500),
     db: Session = Depends(get_db),
 ):
@@ -171,6 +175,8 @@ def list_opportunities(
             | (CommercialOpportunity.internal_code.ilike(like))
             | (CommercialOpportunity.contact_name.ilike(like))
         )
+    if ref:
+        query = query.filter(CommercialOpportunity.tracking_ref == ref)
     rows = query.order_by(CommercialOpportunity.created_at.desc()).limit(limit).all()
     return {"items": [r.to_dict() for r in rows], "count": len(rows)}
 

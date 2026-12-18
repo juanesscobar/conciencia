@@ -21,3 +21,5 @@ from app.models.connection import Connection
 from app.modules.leadhunter.models import Lead, LeadHuntRun, LeadEvent, LeadProposal, LeadHunterJob, LeadHunterJobStatus
 
 from app.models.commercial_opportunity import CommercialOpportunity
+
+from app.models.tracking_event import TrackingEvent
