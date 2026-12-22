@@ -4,10 +4,11 @@ POST /api/v1/tracking/ingest      authenticated by X-Sync-Token (local sync job)
 GET  /api/v1/tracking/events      authenticated user; filters type/ref/is_test
 GET  /api/v1/tracking/funnel      authenticated user; counts excluding TEST events
 """
+import json
 import os
 import secrets
 import pathlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -23,6 +24,7 @@ from app.models.commercial_opportunity import CommercialOpportunity
 router = APIRouter(prefix="/api/v1/tracking", tags=["tracking"])
 
 TOKEN_FILE = pathlib.Path(__file__).resolve().parents[2] / ".tracking_sync_token"
+SYNC_STATE_FILE = pathlib.Path(__file__).resolve().parents[2] / ".tracking_sync_state.json"
 ALLOWED_TYPES = ["landing_view", "wa_click", "lead_submitted", "qualified", "quote_sent", "reservation_paid", "sale_confirmed"]
 FUNNEL_ORDER = [
     ("landing_view", "LandingView"),
@@ -113,6 +115,80 @@ def ingest_events(req: IngestRequest, db: Session = Depends(get_db)):
             db.rollback()
             duplicates += 1
     return {"ok": True, "inserted": inserted, "duplicates": duplicates, "rejected": rejected}
+
+
+def _sync_state() -> Dict[str, Any]:
+    try:
+        if SYNC_STATE_FILE.exists():
+            data = json.loads(SYNC_STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def _tracking_health_payload(db: Session) -> Dict[str, Any]:
+    base = db.query(TrackingEvent).filter(TrackingEvent.is_test == False)  # noqa: E712
+    rows = base.all()
+    by_type: Dict[str, int] = {}
+    last_received = None
+    for row in rows:
+        by_type[row.type] = by_type.get(row.type, 0) + 1
+        if row.received_at and (last_received is None or row.received_at > last_received):
+            last_received = row.received_at
+    since = datetime.utcnow() - timedelta(hours=24)
+    last_24h = base.filter(TrackingEvent.received_at >= since).count()
+    linked = db.query(CommercialOpportunity).filter(CommercialOpportunity.tracking_ref.isnot(None)).count()
+    state = _sync_state()
+    pending = state.get("pending_events") or []
+    pending_count = int(state.get("pending_count") or len(pending))
+    last_success = state.get("last_success_at")
+    last_error = state.get("last_error")
+    verified_events = len(rows)
+    if verified_events == 0:
+        status = "NO_REAL_EVENTS"
+        diagnosis = [
+            "ausencia de visitantes",
+            "activacion del tracking",
+            "consentimiento de advertising",
+            "recepcion en el endpoint de ingesta",
+            "sincronizacion desde KV",
+        ]
+    else:
+        status = "RECEIVING_EVENTS"
+        diagnosis = []
+    return {
+        "status": status,
+        "verified_events": verified_events,
+        "events_last_24h": last_24h,
+        "last_event_at": last_received.isoformat() if last_received else None,
+        "by_type": by_type,
+        "test_events_excluded": db.query(TrackingEvent).filter(TrackingEvent.is_test == True).count(),  # noqa: E712
+        "sales_opportunities_linked": linked,
+        "sync": {
+            "last_attempt_at": state.get("last_attempt_at"),
+            "last_success_at": last_success,
+            "pending_count": pending_count,
+            "last_error": last_error,
+            "consecutive_failures": state.get("consecutive_failures", 0),
+            "last_batch": state.get("last_batch") or {},
+            "auth_last_ok_at": (state.get("auth") or {}).get("last_ok_at"),
+            "auth_last_error": (state.get("auth") or {}).get("last_error"),
+        },
+        "diagnosis": diagnosis,
+        "note": "Salud basada en eventos no-test persistidos. Un evento tecnico no es una venta.",
+    }
+
+
+@router.get("/health", dependencies=[Depends(get_current_user)])
+def tracking_health(db: Session = Depends(get_db)):
+    return _tracking_health_payload(db)
+
+
+@router.get("/health/sync", dependencies=[Depends(require_sync_token)])
+def tracking_health_sync(db: Session = Depends(get_db)):
+    return _tracking_health_payload(db)
 
 
 @router.get("/events", dependencies=[Depends(get_current_user)])
