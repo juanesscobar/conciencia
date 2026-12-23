@@ -263,3 +263,7 @@ export const ciaApi = {
   leadhunter: (params?: any) => api.get('/api/v1/cia/leadhunter', { params }),
   campaigns: () => api.get('/api/v1/cia/campaigns'),
 }
+
+export const actionCenterApi = {
+  get: () => api.get('/api/v1/action-center'),
+}
