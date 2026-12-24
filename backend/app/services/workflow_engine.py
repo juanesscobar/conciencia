@@ -474,6 +474,14 @@ def _run_parallel_block(db: Session, step: dict, wf: Workflow,
             child_session.close()
 
     max_workers = min(len(children), int(step.get("max_parallel") or len(children)) or len(children))
+    # SQLite engines share one connection (tests: StaticPool in-memory; local demo:
+    # single file). Concurrent child sessions on that connection interleave
+    # statements/transactions and fail non-deterministically, so serialize
+    # fan-out for SQLite only. PostgreSQL keeps true parallelism.
+    bind = db.get_bind()
+    dialect = getattr(bind, "dialect", None)
+    if dialect is not None and dialect.name == "sqlite":
+        max_workers = 1
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = [pool.submit(_run_child, c) for c in children]
         child_results = [f.result() for f in futures]

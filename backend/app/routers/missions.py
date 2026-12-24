@@ -23,8 +23,8 @@ class MissionCreate(BaseModel):
     objective: str = Field(..., min_length=1)
     description: Optional[str] = None
     type: str = "research"
-    project_id: Optional[str] = None
-    requester_id: Optional[str] = None
+    project_id: Optional[uuid.UUID] = None
+    requester_id: Optional[uuid.UUID] = None
     agent_ids: Optional[List[str]] = None
     team_id: Optional[str] = None
     harness_id: Optional[str] = None

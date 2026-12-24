@@ -9,10 +9,20 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 GITHUB_USERNAME = os.getenv("GITHUB_USERNAME", "juanesscobar")
 
 # Database — PostgreSQL always
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql://missioncontrol:missioncontrol@localhost:5432/missioncontrol"
+# Database: PostgreSQL by default. Production behavior unchanged.
+# Explicit local/demo mode: CONCIENCIA_LOCAL_MODE=1 (with no DATABASE_URL set)
+# uses a local SQLite file so developers can try the CLI without Postgres.
+_DEFAULT_POSTGRES_URL = "postgresql://missioncontrol:missioncontrol@localhost:5432/missioncontrol"
+_ENV_DATABASE_URL = (os.getenv("DATABASE_URL") or "").strip()
+_LOCAL_MODE_FLAG = (os.getenv("CONCIENCIA_LOCAL_MODE") or "").strip().lower() in {
+    "1", "true", "yes", "on", "local", "demo", "sqlite",
+}
+LOCAL_MODE = bool(_LOCAL_MODE_FLAG and not _ENV_DATABASE_URL)
+LOCAL_SQLITE_PATH = os.getenv("CONCIENCIA_LOCAL_DB", "conciencia-local.db").strip() or "conciencia-local.db"
+DATABASE_URL = (
+    f"sqlite:///{LOCAL_SQLITE_PATH}" if LOCAL_MODE else (_ENV_DATABASE_URL or _DEFAULT_POSTGRES_URL)
 )
+DATABASE_IS_SQLITE = DATABASE_URL.startswith("sqlite")
 
 # Redis
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")

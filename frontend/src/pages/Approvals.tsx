@@ -33,7 +33,8 @@ export default function Approvals() {
   if (isLoading) return <LoadingState label="Fetching pending approvals..." />
   if (isError) return <ErrorState message="No se pudo consultar approvals pendientes." onRetry={() => refetch()} />
 
-  const pending = (runs || []).filter(r => r.status === 'running')
+  // API returns paused workflow runs with a step waiting_approval (see approval_service.pending_gates)
+  const pending = (runs || []).filter(r => r.status === 'paused' || r.status === 'waiting_approval')
 
   return (
     <div>

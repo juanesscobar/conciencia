@@ -125,19 +125,25 @@ def run_wf(wf_id: str, db: Session = Depends(get_db)):
 
 @router.get("/runs/pending", response_model=List[RunResponse])
 def pending_approvals(db: Session = Depends(get_db)):
-    """Runs pausados esperando aprobación humana (cola de approval gates)."""
-    runs = (
-        db.query(WorkflowRun)
-        .filter(WorkflowRun.status == "paused")
-        .order_by(WorkflowRun.started_at.desc())
-        .limit(50)
-        .all()
-    )
-    names = {
-        w.id: w.name
-        for w in db.query(Workflow).filter(Workflow.id.in_([r.workflow_id for r in runs])).all()
-    }
-    return [RunResponse(**r.to_dict(), workflow_name=names.get(r.workflow_id)) for r in runs]
+    """Runs pausados esperando aprobación humana (cola de approval gates).
+
+    Canonical source: `app.services.approval_service.pending_gates` (shared with
+    the CLI so web and terminal always show the same gates).
+    """
+    from app.services import approval_service
+
+    gates = approval_service.pending_gates(db, limit=50)
+    run_ids = [g["workflow_run_id"] for g in gates]
+    if not run_ids:
+        return []
+    runs = db.query(WorkflowRun).filter(WorkflowRun.id.in_(run_ids)).all()
+    by_id = {r.id: r for r in runs}
+    names = {g["workflow_run_id"]: g["workflow_name"] for g in gates}
+    ordered = [by_id[i] for i in run_ids if i in by_id]
+    return [
+        RunResponse(**r.to_dict(), workflow_name=names.get(r.id))
+        for r in ordered
+    ]
 
 
 @router.get("/runs/{run_id}", response_model=RunResponse)
@@ -150,14 +156,15 @@ def get_run(run_id: str, db: Session = Depends(get_db)):
 
 @router.post("/runs/{run_id}/approve", response_model=RunResponse)
 def approve_run(run_id: str, req: ApprovalRequest, db: Session = Depends(get_db)):
-    from app.services.workflow_engine import approve_step
+    from app.services import approval_service
 
     run = db.query(WorkflowRun).filter(WorkflowRun.id == run_id).first()
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
     try:
-        # audit §12: approve_step valida que el run esté paused/waiting_approval
-        run = approve_step(db, run, run.current_step, req.approved)
+        # audit §12: approval_service valida que el run esté paused/waiting_approval
+        # y reutiliza el path de misión (MissionRun/signals/evidence sync).
+        run = approval_service.approve_gate(db, run_id, run.current_step, req.approved)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return RunResponse(**run.to_dict())

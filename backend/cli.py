@@ -96,6 +96,20 @@ app.add_typer(runtime_app, name="runtime")
 
 console = Console()
 
+CLI_VERSION = "0.6.0"
+_LANG_OVERRIDE: Optional[str] = None
+
+
+def _lang() -> str:
+    """CLI language: --lang > CONCIENCIA_LANG > legacy default (es)."""
+    value = _LANG_OVERRIDE or os.getenv("CONCIENCIA_LANG") or "es"
+    return str(value).strip().lower()
+
+
+def _t(en: str, es: str) -> str:
+    """Pick English or Spanish text for the active CLI language."""
+    return es if _lang().startswith("es") else en
+
 CONFIG_KEY_MAP = {
     "search.country": "SEARCH_DEFAULT_COUNTRY",
     "search.region": "SEARCH_DEFAULT_REGION",
@@ -209,71 +223,80 @@ def _run_ref(run: MissionRun) -> str:
 
 
 def _pending_approval_steps(db, mission: Mission) -> list[dict]:
-    """Read pending approval gates from canonical MissionRun/WorkflowRun state."""
-    from app.models.workflow import WorkflowRun
+    """Pending approval gates for a mission (canonical approval_service source)."""
+    from app.services import approval_service
 
-    run = (
-        db.query(MissionRun)
-        .filter(MissionRun.mission_id == mission.id)
-        .order_by(MissionRun.started_at.desc())
-        .first()
-    )
-    if not run or not run.workflow_run_id:
-        return []
-    workflow_run = db.query(WorkflowRun).filter(WorkflowRun.id == run.workflow_run_id).first()
-    if not workflow_run:
-        return []
-    pending = []
-    for step in workflow_run.step_results or []:
-        if step.get("status") != "waiting_approval":
+    rows: list[dict] = []
+    for gate in approval_service.pending_gates(db, limit=200):
+        if gate.get("mission_id") != str(mission.id):
             continue
-        pending.append(
-            {
-                "mission_id": str(mission.id),
-                "mission_ref": _mission_ref(mission),
-                "mission_name": mission.name,
-                "run_id": str(run.id),
-                "run_ref": _run_ref(run),
-                "workflow_run_id": workflow_run.id,
-                "step_index": step.get("step_index"),
-                "step_name": step.get("step_name") or f"step_{step.get('step_index')}",
-                "approval_token": step.get("approval_token"),
-            }
-        )
-    return pending
+        rows.append({
+            "mission_id": str(mission.id),
+            "mission_ref": _mission_ref(mission),
+            "mission_name": mission.name,
+            "workflow_name": gate.get("workflow_name"),
+            "workflow_run_id": gate["workflow_run_id"],
+            "workflow_run_ref": gate.get("workflow_run_ref"),
+            "run_id": gate.get("mission_run_id"),
+            "run_ref": gate.get("mission_run_ref"),
+            "step_index": gate["step_index"],
+            "step_name": gate["step_name"],
+        })
+    return rows
 
 
 def _all_pending_approvals(db) -> list[dict]:
-    rows = []
-    for mission in mission_service.list_missions(db, status="waiting_approval", limit=100):
-        rows.extend(_pending_approval_steps(db, mission))
+    """Every pending gate, from the same canonical service used by the web queues."""
+    from app.services import approval_service
+
+    rows: list[dict] = []
+    for gate in approval_service.pending_gates(db, limit=200):
+        rows.append({
+            "mission_id": gate.get("mission_id"),
+            "mission_ref": gate.get("mission_ref"),
+            "mission_name": gate.get("mission_name") or gate.get("workflow_name") or "Workflow",
+            "workflow_name": gate.get("workflow_name"),
+            "workflow_run_id": gate["workflow_run_id"],
+            "workflow_run_ref": gate.get("workflow_run_ref"),
+            "run_id": gate.get("mission_run_id"),
+            "run_ref": gate.get("mission_run_ref") or ("W-" + str(gate.get("workflow_run_ref") or gate["workflow_run_id"][:8])),
+            "step_index": gate["step_index"],
+            "step_name": gate["step_name"],
+        })
     return rows
+
+
+def _gate_ref(row: dict) -> str:
+    """Reference usable in the next `conciencia approve` command."""
+    if row.get("mission_ref"):
+        return row["mission_ref"]
+    return "W-" + str(row.get("workflow_run_ref") or str(row.get("workflow_run_id", ""))[:8])
 
 
 def _render_approval_rows(rows: list[dict]) -> None:
     if not rows:
-        console.print("Sin aprobaciones pendientes.", style="green")
+        console.print(_t("No pending approvals.", "Sin aprobaciones pendientes."), style="green")
         return
-    table = Table(title=f"Aprobaciones pendientes ({len(rows)})")
+    table = Table(title=_t(f"Pending approvals ({len(rows)})", f"Aprobaciones pendientes ({len(rows)})"))
     for col in ("Mission", "Nombre", "Step", "Approval", "Run"):
         table.add_column(col, style="cyan" if col in {"Mission", "Step"} else None)
     for row in rows:
         table.add_row(
-            row["mission_ref"],
-            row["mission_name"][:48],
+            _gate_ref(row),
+            str(row.get("mission_name") or "")[:48],
             str(row["step_index"]),
             row["step_name"],
-            row["run_ref"],
+            str(row.get("run_ref") or row.get("workflow_run_ref") or ""),
         )
     console.print(table)
     console.print("")
     console.print("Next:")
-    if len(rows) == 1:
-        console.print(f"  conciencia approve {rows[0]['mission_ref']}")
+    first = rows[0]
+    if len(rows) == 1 and first.get("mission_ref"):
+        console.print(f"  conciencia approve {_gate_ref(first)}")
     else:
-        first = rows[0]
-        console.print(f"  conciencia approve {first['mission_ref']} {first['step_index']}")
-    console.print("  conciencia reject <mission> <step>")
+        console.print(f"  conciencia approve {_gate_ref(first)} {first['step_index']}")
+    console.print("  conciencia reject <mission|gate> <step>")
 
 
 def _resolve_project(db, raw: Optional[str], cwd: Optional[str] = None):
@@ -480,8 +503,18 @@ def _agent_health(db, agent) -> dict:
 
 
 @app.callback()
-def root_dashboard(ctx: typer.Context) -> None:
+def root_dashboard(
+    ctx: typer.Context,
+    version: bool = typer.Option(False, "--version", help="Show the CLI version and exit.", is_eager=True),
+    lang: Optional[str] = typer.Option(None, "--lang", help="Output language for core commands: en | es (or CONCIENCIA_LANG)."),
+) -> None:
     """Show an operational summary when conciencia is invoked without a command."""
+    global _LANG_OVERRIDE
+    if lang:
+        _LANG_OVERRIDE = lang
+    if version:
+        console.print(f"conciencia {CLI_VERSION}")
+        raise typer.Exit()
     if ctx.invoked_subcommand is not None:
         return
     db = _make_session()
@@ -535,6 +568,8 @@ def _home_section(title: str, lines: list[str]) -> None:
 
 def _workforce_line(row: dict) -> str:
     state = "ready" if row["ready"] else ("detected · disabled" if row["detected"] and not row["enabled"] else row["state"])
+    if row.get("ready") and row.get("adapter_available") is False:
+        state = "ready · preflight only (no adapter)"
     provider = f"{row['provider']} · " if row.get("provider") else ""
     return f"{row['label']:<12} {provider}{state}"
 
@@ -2352,49 +2387,81 @@ def approvals_list(json_out: bool = typer.Option(False, "--json")):
 
 @app.command("approve")
 def approve(
-    mission_id: str = typer.Argument(..., help="ID de la mision (UUID o corto M-6998bc52)"),
-    step_index: Optional[int] = typer.Argument(None, help="Indice del step a aprobar; opcional si hay uno solo pendiente"),
-    reject: bool = typer.Option(False, "--reject", help="Rechazar en vez de aprobar"),
+    mission_id: str = typer.Argument(..., help="Mission ref (M-xxxxxxxx / UUID) or workflow-run ref (W-xxxxxxxx)"),
+    step_index: Optional[int] = typer.Argument(None, help="Step index; optional when only one gate is pending"),
+    reject: bool = typer.Option(False, "--reject", help="Reject instead of approve"),
 ):
-    """Aprueba o rechaza el step de aprobacion de una mision."""
+    """Approve or reject a pending human-approval gate (mission or workflow run)."""
+    from app.services import approval_service
+
     db = _make_session()
     try:
-        mid = _resolve_uuid(db, mission_id, "mission")
-        mission = db.query(Mission).filter(Mission.id == uuid.UUID(mid)).first()
-        if not mission:
-            console.print(f"Mision no encontrada: {mission_id}. Proba: conciencia mission", style="red")
-            raise typer.Exit(1)
-        pending = _pending_approval_steps(db, mission)
-        if step_index is None:
-            if len(pending) == 1:
-                step_index = int(pending[0]["step_index"])
-                console.print("Mission")
-                console.print(mission.name)
-                console.print("")
-                console.print("Approval")
-                console.print(f"Step {step_index} - {pending[0]['step_name']}")
-                if reject:
-                    console.print("Rejecting explicit --reject request.")
-                elif sys.stdin.isatty() and not typer.confirm("Approve?", default=True):
-                    console.print("Cancelado.", style="yellow")
-                    raise typer.Exit(0)
-            elif pending:
-                console.print(f"Esta mision tiene {len(pending)} approvals pendientes:", style="yellow")
-                _render_approval_rows(pending)
-                console.print(f"Run: conciencia approve {_mission_ref(mission)} {pending[0]['step_index']}")
+        raw = str(mission_id).strip()
+        mission = None
+        if not raw.upper().startswith("W-"):
+            try:
+                mid = _resolve_uuid(db, raw, "mission")
+            except typer.Exit:
+                mid = None
+            if mid:
+                mission = db.query(Mission).filter(Mission.id == uuid.UUID(mid)).first()
+
+        if mission is not None:
+            pending = _pending_approval_steps(db, mission)
+            if not pending:
+                console.print(_t("This mission has no pending approvals. Run: conciencia approvals",
+                                 "Esta mision no tiene approvals pendientes."), style="yellow")
                 raise typer.Exit(1)
-            else:
-                console.print("Esta mision no tiene approvals pendientes.", style="yellow")
-                console.print("Run: conciencia approvals")
+            if step_index is None:
+                if len(pending) == 1:
+                    step_index = int(pending[0]["step_index"])
+                    console.print("Mission")
+                    console.print(mission.name)
+                    console.print("")
+                    console.print("Approval")
+                    console.print(f"Step {step_index} - {pending[0]['step_name']}")
+                    if reject:
+                        console.print("Rejecting explicit --reject request.")
+                    elif sys.stdin.isatty() and not typer.confirm("Approve?", default=True):
+                        console.print("Cancelado.", style="yellow")
+                        raise typer.Exit(0)
+                else:
+                    console.print(f"Esta mision tiene {len(pending)} approvals pendientes:", style="yellow")
+                    _render_approval_rows(pending)
+                    console.print(f"Run: conciencia approve {_mission_ref(mission)} {pending[0]['step_index']}")
+                    raise typer.Exit(1)
+            gate = next((p for p in pending if int(p["step_index"]) == int(step_index)), pending[0])
+            wf_run_id = gate["workflow_run_id"]
+            gate_label = _gate_ref(gate)
+        else:
+            ref = raw[2:] if raw.upper().startswith("W-") else raw
+            gates = approval_service.pending_gates(db, limit=200)
+            matches = [g for g in gates
+                       if g["workflow_run_id"] == ref or g["workflow_run_id"].startswith(ref)]
+            if not matches:
+                console.print(_t(f"No pending gate matches '{mission_id}'. Run: conciencia approvals",
+                                 f"No hay un gate pendiente que coincida con '{mission_id}'. Proba: conciencia approvals"),
+                              style="red")
                 raise typer.Exit(1)
-        run = mission_service.approve_mission_step(db, mid, step_index, approved=not reject)
-        action = "Rechazado" if reject else "Aprobado"
-        console.print(f"{action} step {step_index} de mision {_short_id('mission', mid)}")
-        console.print(f"   Run status: {run.status}")
-        if run.status == "waiting_approval":
-            console.print("   Siguiente step esperando aprobacion")
-        elif run.status == "completed":
-            console.print("   Mision completada")
+            gate = matches[0]
+            wf_run_id = gate["workflow_run_id"]
+            gate_label = "W-" + str(gate.get("workflow_run_ref") or wf_run_id[:8])
+            if step_index is None:
+                if len(matches) == 1:
+                    step_index = int(gate["step_index"])
+                else:
+                    console.print(f"Hay {len(matches)} gates para ese ref; pasá el step index.", style="yellow")
+                    _render_approval_rows(matches)
+                    raise typer.Exit(1)
+
+        wf_run = approval_service.approve_gate(db, wf_run_id, int(step_index), approved=not reject)
+        action = _t("Rejected", "Rechazado") if reject else _t("Approved", "Aprobado")
+        console.print(f"{action} step {step_index} de gate {gate_label}")
+        console.print(f"   Run status: {wf_run.status}")
+        if wf_run.status == "waiting_approval":
+            console.print(_t("   Next step is waiting for approval", "   Siguiente step esperando aprobacion"))
+        elif wf_run.status == "completed":
+            console.print(_t("   Mission completed", "   Mision completada"))
     except ValueError as e:
         console.print(f"Error: {e}", style="red")
         raise typer.Exit(1)
@@ -2404,21 +2471,11 @@ def approve(
 
 @app.command("reject")
 def reject(
-    mission_id: str = typer.Argument(..., help="ID de la misión (UUID o corto M-6998bc52)"),
-    step_index: int = typer.Argument(..., help="Índice del step a rechazar"),
+    mission_id: str = typer.Argument(..., help="Mission ref (M-xxxxxxxx / UUID) or workflow-run ref (W-xxxxxxxx)"),
+    step_index: int = typer.Argument(..., help="Step index to reject"),
 ):
-    """Rechaza el step de aprobación de una misión (alias de approve --reject)."""
-    db = _make_session()
-    try:
-        mid = _resolve_uuid(db, mission_id, "mission")
-        run = mission_service.approve_mission_step(db, mid, step_index, approved=False)
-        console.print(f"❌ Rechazado step {step_index} de misión {_short_id('mission', mid)}")
-        console.print(f"   Run status: {run.status}")
-    except ValueError as e:
-        console.print(f"Error: {e}", style="red")
-        raise typer.Exit(1)
-    finally:
-        db.close()
+    """Reject a pending approval gate (alias of approve --reject)."""
+    approve(mission_id=mission_id, step_index=step_index, reject=True)
 
 
 @app.command("status")
@@ -2498,11 +2555,49 @@ def status_cmd(json_out: bool = typer.Option(False, "--json")):
 # Fase C — CLI Foundation: init, doctor, agent inspect/run, workflow, runtime/tool/model
 # ---------------------------------------------------------------------------
 
+def _init_local_sqlite(root, conf_dir):
+    """Create an explicit local SQLite demo DB (schema + built-in agents).
+
+    Uses the existing, idempotent seeding script; only the DATABASE_URL of the
+    subprocess is pointed at the SQLite file. Never touches the default
+    PostgreSQL configuration.
+    """
+    import subprocess
+    from pathlib import Path as _Path
+
+    db_name = (os.getenv("CONCIENCIA_LOCAL_DB") or "conciencia-local.db").strip() or "conciencia-local.db"
+    db_path = _Path(db_name)
+    if not db_path.is_absolute():
+        db_path = (root / db_path).resolve()
+    url = "sqlite:///" + db_path.as_posix()
+    env = dict(os.environ)
+    env["DATABASE_URL"] = url
+    env["PYTHONUTF8"] = "1"
+    env.pop("CONCIENCIA_LOCAL_MODE", None)
+    seed = _Path(_BACKEND_DIR) / "scripts" / "seed_agents.py"
+    proc = subprocess.run([sys.executable, str(seed)], cwd=_BACKEND_DIR, env=env,
+                          capture_output=True, text=True)
+    ok = proc.returncode == 0
+    (conf_dir / "local.env").write_text(
+        "# Local SQLite demo mode (explicit)\n"
+        f"DATABASE_URL={url}\n"
+        "# PowerShell:  $env:DATABASE_URL='" + url + "'   (or  $env:CONCIENCIA_LOCAL_MODE='1')\n",
+        encoding="utf-8",
+    )
+    detail = ""
+    if not ok:
+        detail = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-600:]
+    return {"ok": ok, "url": url, "path": str(db_path), "detail": detail}
+
+
+
 @app.command("init")
 def init_cmd(
-    dir: str = typer.Argument(".", help="Directorio del proyecto a inicializar"),
+    dir: str = typer.Argument(".", help="Project directory to initialize"),
+    local: bool = typer.Option(False, "--local", help="Create a local SQLite demo database (schema + agents) and a .conciencia/local.env hint."),
     json_out: bool = typer.Option(False, "--json"),
 ):
+    """Detect project context (git, stack, CI) and create .conciencia/ (--local: SQLite demo DB)."""
     """Detecta contexto del proyecto (git, stack, CI) y crea .conciencia/."""
     from pathlib import Path
 
@@ -2533,13 +2628,32 @@ def init_cmd(
         encoding="utf-8",
     )
 
+    local_info = None
+    if local:
+        local_info = _init_local_sqlite(root, conf_dir)
+
     if json_out:
-        _json(info)
+        _json(dict(info, local_db=local_info) if local_info is not None else info)
         return
     console.print(f"✅ Proyecto inicializado: [cyan]{root.name}[/cyan]")
     console.print(f"   Git: {info['git']} · Branch: {info['branch'] or '-'} · Remotes: {len(info['remotes'])}")
     console.print(f"   Stack: {', '.join(info['stack']) or 'no detectado'}")
     console.print(f"   Creado: {conf_dir}/project.yaml + context.md")
+    if local_info is not None:
+        if local_info["ok"]:
+            console.print(_t(
+                f"   Local SQLite demo DB ready: {local_info['path']}",
+                f"   DB local SQLite demo listo: {local_info['path']}",
+            ), style="green")
+            console.print(_t(
+                "   Next: set DATABASE_URL and run: conciencia doctor",
+                "   Siguiente: exporta DATABASE_URL y corre: conciencia doctor",
+            ))
+            console.print(f"   $env:DATABASE_URL='{local_info['url']}'")
+            console.print("   (see .conciencia/local.env)")
+        else:
+            console.print(f"   Local SQLite demo DB FAILED: {local_info['detail']}", style="red")
+            raise typer.Exit(1)
 
 
 @app.command("doctor")
@@ -2608,14 +2722,18 @@ def doctor_cmd(json_out: bool = typer.Option(False, "--json")):
     console.print(table)
 
     runtime_table = Table(title="Mission execution")
-    for column in ("Runtime", "Estado", "Detectado", "Habilitado", "Razón"):
+    for column in ("Runtime", "Estado", "Detectado", "Habilitado", "Adapter", "Ejecuta", "Razón"):
         runtime_table.add_column(column, style="cyan" if column == "Runtime" else None)
     for runtime in execution["runtimes"]:
+        adapter = runtime.get("adapter_available")
+        adapter_text = "n/a" if adapter is None else ("sí" if adapter else "NO")
         runtime_table.add_row(
             runtime["name"],
             runtime["state"],
             str(runtime.get("detected", "-")),
             str(runtime["enabled"]),
+            adapter_text,
+            "sí" if runtime.get("execution_supported") else "NO",
             runtime["reason"],
         )
     console.print(runtime_table)
@@ -2693,15 +2811,19 @@ def runtime_list(json_out: bool = typer.Option(False, "--json")):
             _json(rows)
             return
         table = Table(title="Runtimes")
-        for col in ("Nombre", "Tipo", "Detectado", "Habilitado", "Estado", "Razón"):
+        for col in ("Nombre", "Tipo", "Detectado", "Habilitado", "Estado", "Adapter", "Ejecuta", "Razón"):
             table.add_column(col, style="cyan")
         for row in rows:
+            adapter = row.get("adapter_available")
+            adapter_text = "n/a" if adapter is None else ("sí" if adapter else "NO")
             table.add_row(
                 row["name"],
                 row["type"],
                 str(row.get("detected", "-")),
                 str(row["enabled"]),
                 row["state"],
+                adapter_text,
+                "sí" if row.get("execution_supported") else "NO",
                 row["reason"],
             )
         console.print(table)

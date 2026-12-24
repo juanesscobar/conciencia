@@ -24,6 +24,18 @@ log = logging.getLogger("missions")
 DEFAULT_WORKFLOWS = WORKFLOW_REGISTRY
 
 
+def _coerce_uuid(value, field: str):
+    """Return a uuid.UUID or None; raise ValueError on malformed values."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ValueError(f"{field} inválido (UUID esperado): {value}") from exc
+
+
 def create_mission(
     db: Session,
     *,
@@ -94,14 +106,24 @@ def create_mission(
     if not resolution.resolvable:
         raise ValueError(f"No hay workflow resoluble para tipo '{type}': {resolution.reason}")
 
+    # FK columns are SQLAlchemy Uuid: coerce string input (API/CLI) to UUID so it
+    # binds on SQLite and PostgreSQL alike (SQLite has no implicit cast).
+    project_uuid = _coerce_uuid(project_id, "project_id")
+    requester_uuid = _coerce_uuid(requester_id, "requester_id")
+    if project_uuid is not None:
+        from app.models.project import Project
+
+        if not db.query(Project).filter(Project.id == project_uuid).first():
+            raise ValueError(f"Proyecto no encontrado: {project_id}")
+
     mission = Mission(
         name=name,
         objective=objective,
         description=description,
         type=type,
         status="draft",
-        project_id=project_id,
-        requester_id=requester_id,
+        project_id=project_uuid,
+        requester_id=requester_uuid,
         agent_ids=agent_ids or team_members or [],
         team_id=team_id,
         harness_id=harness_id,

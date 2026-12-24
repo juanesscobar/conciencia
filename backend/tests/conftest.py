@@ -50,6 +50,14 @@ def override_get_db():
 app.dependency_overrides[get_db] = override_get_db
 cli_module._make_session = lambda: TestingSessionLocal()
 
+# Routers/helpers that call `SessionLocal()` directly (costs, traces, policies,
+# settings, …) imported the sessionmaker from app.database. Re-bind it to the
+# same in-memory engine used by the get_db override, otherwise those endpoints
+# hit the on-disk DB created at import time (which has no schema in tests).
+from app import database as _app_database  # noqa: E402
+
+_app_database.SessionLocal.configure(bind=engine)
+
 
 @pytest.fixture(autouse=True)
 def setup_db():

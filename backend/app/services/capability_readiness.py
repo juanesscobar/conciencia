@@ -72,6 +72,16 @@ def provider_readiness(provider: str | None = None, model: str | None = None) ->
     }
 
 
+def _adapter_available(runtime_name: str) -> bool:
+    """True when an execution adapter is registered (vs. preflight-only)."""
+    try:
+        from app.adapters.registry import has_adapter
+
+        return bool(has_adapter(runtime_name))
+    except Exception:  # noqa: BLE001 - readiness must never crash
+        return False
+
+
 def runtime_readiness(
     db,
     runtime_name: str,
@@ -125,6 +135,8 @@ def runtime_readiness(
             "state": state,
             "ready": ready,
             "resolvable": ready,
+            "adapter_available": _adapter_available(cfg.name),
+            "execution_supported": bool(ready and _adapter_available(cfg.name)),
             "reason": reason,
             "action": action,
             "provider": provider_status,
@@ -138,6 +150,8 @@ def runtime_readiness(
             "state": "ready" if ready else "disabled",
             "ready": ready,
             "resolvable": ready,
+            "adapter_available": None,
+            "execution_supported": ready,
             "reason": "MCP habilitado" if ready else "MCP deshabilitado por configuración",
             "action": None if ready else "Habilitá MCP explícitamente",
         }
@@ -160,6 +174,7 @@ def runtime_readiness(
     else:
         state, reason, action = "ready", "Preflight de runtime completada", None
     ready = state == "ready"
+    adapter_available = _adapter_available(cfg.name)
     return {
         **common,
         "detected": detected,
@@ -168,6 +183,8 @@ def runtime_readiness(
         "state": state,
         "ready": ready,
         "resolvable": ready,
+        "adapter_available": adapter_available,
+        "execution_supported": bool(ready and adapter_available),
         "reason": reason,
         "action": action,
     }
