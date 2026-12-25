@@ -1,0 +1,545 @@
+{
+ "mission": "CP-002 / CAP-2027-001",
+ "phase": "P0-B read-only import preview (NOT APPLIED)",
+ "generated_at": "2026-12-25T21:35:00Z",
+ "source_sqlite": "backend/missioncontrol.db",
+ "target": "production missioncontrol (schema cp002econ01)",
+ "import_batch": "cp002-p0-20261225",
+ "classification": {
+  "historical_count": 25,
+  "test_or_synthetic_count": 3,
+  "missions_historical": [
+   {
+    "id": "a3fa311f-f63b-476f-94f6-4e3fc041fee0",
+    "name": "investigar el mercado de logística en Paraguay",
+    "status": "draft",
+    "type": "research",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "3c1fc279-bd3c-43ac-8881-0771d91afcaa",
+    "name": "Cazar leads logistica",
+    "status": "waiting_approval",
+    "type": "lead-research",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "5a39f84c-3793-429a-949c-eafad533ce86",
+    "name": "Research con harness",
+    "status": "waiting_approval",
+    "type": "research",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "2eb176a6-98c8-4ed4-b2b7-e478c511f0cd",
+    "name": "Contactar lead logistik",
+    "status": "waiting_approval",
+    "type": "research",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "6998bc52-08b6-42d6-9024-321a95dbcb00",
+    "name": "investigar el mercado de logística",
+    "status": "draft",
+    "type": "research",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "4be54afd-4063-4444-970c-a36319ff3472",
+    "name": "crear deploy de conciencia a devpost en el thewebmcp chal...",
+    "status": "draft",
+    "type": "deployment",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "e1b3c9e4-bea8-4015-b954-35ce8f941e53",
+    "name": "me gustaria que investigues lo requerimientos del theweb ...",
+    "status": "failed",
+    "type": "research",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "f8e22bdd-5f2f-59ae-ae64-0663edbffeee",
+    "name": "CONCIENCIA-BUSINESS-RECOVERY-ACQUISITION-V3",
+    "status": "completed",
+    "type": "technical-audit",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "d7fd0c29-3648-51bd-8e12-04d48d6c5367",
+    "name": "CONCIENCIA-INFRA-RECOVERY-P0",
+    "status": "completed",
+    "type": "devops",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "65d545e7-53de-5e6c-8995-ec365ff0c4d1",
+    "name": "WALLETS-FINANCE-DOCS-P0",
+    "status": "completed",
+    "type": "software-development",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "c3a8fc98-fc2b-5cbb-936f-a8122d289fc1",
+    "name": "FIN-2026-001-RECOVERY",
+    "status": "completed",
+    "type": "technical-audit",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "aaa7caf2-6206-563a-9095-d1d56f479be0",
+    "name": "MARKET-PRINT-SUPPLY-P0",
+    "status": "completed",
+    "type": "research",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "289a763a-ae9f-5c12-9b74-c9454af846a3",
+    "name": "PRINT-MARKET-INTELLIGENCE-P0",
+    "status": "blocked",
+    "type": "research",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "983306cb-f2ab-5511-9bb4-09b4dd47fe90",
+    "name": "COMMERCIAL-LANDINGS-P1",
+    "status": "completed",
+    "type": "software-development",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "9f48fd1f-3b08-5500-b0eb-0ae28a98701e",
+    "name": "CIA-MULTIBUSINESS-P1",
+    "status": "completed",
+    "type": "architecture",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "b0745d9c-0f0f-b7f7-8d3c-dcc170277746",
+    "name": "MARKET-CUSTOM-GO-LIVE-V53",
+    "status": "completed",
+    "type": "commercial-launch",
+    "project_id": null,
+    "requester_id": null
+   },
+   {
+    "id": "81eba232-dd88-5803-aa7f-205921836796",
+    "name": "CP-001 — Client Hub & AI Control Plane Evolution",
+    "status": "running",
+    "type": "software-development",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "id": "41b99075-427c-58be-bca0-b979e87b8125",
+    "name": "CP-001.01 — Repository & Infrastructure Discovery",
+    "status": "completed",
+    "type": "software-development",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "id": "6760c1ed-a44c-55e9-94c4-a81640e4712f",
+    "name": "CP-001.02 — Client Hub MVP",
+    "status": "completed",
+    "type": "software-development",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "id": "6b8b5712-df95-5f80-9fba-00a9c98a8f0b",
+    "name": "CP-001.03 — Billing & Subscriptions",
+    "status": "completed",
+    "type": "software-development",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "id": "71a9d1fb-1179-5025-ba26-cf642f3cfb2c",
+    "name": "CP-001.04 — AI Control Plane UX/UI",
+    "status": "running",
+    "type": "software-development",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "id": "83ccc318-fc5a-5490-8f9c-d9ee2c4e1024",
+    "name": "CP-001.05 — Context Packs & Workspace Intelligence",
+    "status": "running",
+    "type": "software-development",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "id": "a34738db-316b-5709-9f73-5dbe5a646e92",
+    "name": "CP-001.06 — CIA & Commercial Integration",
+    "status": "planned",
+    "type": "software-development",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "id": "cc54e1c5-f4ad-5afa-a848-f2a45a16231c",
+    "name": "CP-001.07 — Security, QA & Deployment",
+    "status": "planned",
+    "type": "software-development",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "id": "796933af-7e22-58d5-93d3-67ae5be8e354",
+    "name": "CP-002 — Conciencia AI Control Plane: Operational Consolidation & Product Evolution",
+    "status": "waiting_approval",
+    "type": "technical-audit",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   }
+  ],
+  "excluded_test_or_synthetic": [
+   {
+    "id": "1b4e5084-dd1d-4702-a2e4-2e4fe13afe02",
+    "name": "Test mission CLI",
+    "classification": "test_or_synthetic"
+   },
+   {
+    "id": "550621cc-b6cf-442b-823c-8354a429080f",
+    "name": "Test mission CLI",
+    "classification": "test_or_synthetic"
+   },
+   {
+    "id": "146d5e5d-8467-41de-8adc-06deb7f38abb",
+    "name": "Mision WebMCP E2E",
+    "classification": "test_or_synthetic"
+   }
+  ]
+ },
+ "project_mapping_proposal": {
+  "local_project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db",
+  "local_name": "Conciencia",
+  "missions_referencing": 9,
+  "proposed_target_id": "03dcf126-423e-4824-96b7-3d81acfd2d31",
+  "proposed_target_name": "Conciencia Software",
+  "confidence": "name similarity only",
+  "status": "needs_approval",
+  "if_declined": "missions import with project_id NULL; original id kept in outcome._import.original_project_id"
+ },
+ "requester_mapping_proposal": {
+  "local_requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214",
+  "local_username": "admin",
+  "local_role": "ceo",
+  "missions_referencing": 9,
+  "candidates_production": [
+   {
+    "id": "e0b56850-6d86-4343-8c6a-4cbcfc061b0b",
+    "username": "admin",
+    "role": "admin",
+    "match": "username only"
+   },
+   {
+    "id": "6a05feba-6b22-4979-8c05-501e066812d0",
+    "username": "irontoto",
+    "role": "admin",
+    "match": "human operator"
+   }
+  ],
+  "status": "needs_approval",
+  "if_declined": "missions import with requester_id NULL; original id kept in outcome._import.original_requester_id"
+ },
+ "workspace_ownership": {
+  "client": "client.conciencia",
+  "project": "project.conciencia-core",
+  "owner": "Juan Andres Escobar",
+  "executor": "openclaw"
+ },
+ "excluded_records": {
+  "missions": [
+   {
+    "id": "1b4e5084-dd1d-4702-a2e4-2e4fe13afe02",
+    "name": "Test mission CLI",
+    "classification": "test_or_synthetic"
+   },
+   {
+    "id": "550621cc-b6cf-442b-823c-8354a429080f",
+    "name": "Test mission CLI",
+    "classification": "test_or_synthetic"
+   },
+   {
+    "id": "146d5e5d-8467-41de-8adc-06deb7f38abb",
+    "name": "Mision WebMCP E2E",
+    "classification": "test_or_synthetic"
+   }
+  ],
+  "mission_runs_skipped": [
+   "c32082b0-bd98-4985-91bb-bfd92ed6d1f8",
+   "26483e72-2ce7-4f6e-8b26-1311deb80058"
+  ],
+  "demo_cost_rows_excluded": 94,
+  "not_in_scope": [
+   "context_packs",
+   "evidence",
+   "tasks",
+   "agents"
+  ]
+ },
+ "cost_provenance": {
+  "rows": 143,
+  "total_usd": 0.994238,
+  "fields": {
+   "provenance": "imported",
+   "environment": "local",
+   "cost_kind": "actual",
+   "reconciliation_status": "unreconciled",
+   "source": "provider",
+   "billing_period": "derived YYYY-MM from timestamp",
+   "dedupe_hash": "sha256(natural tuple)",
+   "import_batch": "cp002-p0-20261225",
+   "mission_id": null,
+   "project_id": null
+  },
+  "duplicate_groups": 0
+ },
+ "unallocated_historical_costs": {
+  "rows": 143,
+  "usd": 0.994238,
+  "attribution_coverage": 0.0,
+  "policy": "no mission/project association is invented"
+ },
+ "expected_prod_after_import": {
+  "missions": 25,
+  "mission_runs": 10,
+  "workflow_runs": 17,
+  "cost_records": 151,
+  "cost_total_usd": 1.006531,
+  "cost_unallocated": 151
+ },
+ "rollback": {
+  "order": [
+   "fresh backup",
+   "cost_records where import_batch='cp002-p0-20261225'",
+   "mission_runs where mission_id in imported_mission_ids",
+   "workflow_runs where id in imported_workflow_run_ids",
+   "missions where outcome->'_import'->>'batch'='cp002-p0-20261225'",
+   "verify pre-import snapshot"
+  ],
+  "imported_mission_ids": [
+   "a3fa311f-f63b-476f-94f6-4e3fc041fee0",
+   "3c1fc279-bd3c-43ac-8881-0771d91afcaa",
+   "5a39f84c-3793-429a-949c-eafad533ce86",
+   "2eb176a6-98c8-4ed4-b2b7-e478c511f0cd",
+   "6998bc52-08b6-42d6-9024-321a95dbcb00",
+   "4be54afd-4063-4444-970c-a36319ff3472",
+   "e1b3c9e4-bea8-4015-b954-35ce8f941e53",
+   "f8e22bdd-5f2f-59ae-ae64-0663edbffeee",
+   "d7fd0c29-3648-51bd-8e12-04d48d6c5367",
+   "65d545e7-53de-5e6c-8995-ec365ff0c4d1",
+   "c3a8fc98-fc2b-5cbb-936f-a8122d289fc1",
+   "aaa7caf2-6206-563a-9095-d1d56f479be0",
+   "289a763a-ae9f-5c12-9b74-c9454af846a3",
+   "983306cb-f2ab-5511-9bb4-09b4dd47fe90",
+   "9f48fd1f-3b08-5500-b0eb-0ae28a98701e",
+   "b0745d9c-0f0f-b7f7-8d3c-dcc170277746",
+   "81eba232-dd88-5803-aa7f-205921836796",
+   "41b99075-427c-58be-bca0-b979e87b8125",
+   "6760c1ed-a44c-55e9-94c4-a81640e4712f",
+   "6b8b5712-df95-5f80-9fba-00a9c98a8f0b",
+   "71a9d1fb-1179-5025-ba26-cf642f3cfb2c",
+   "83ccc318-fc5a-5490-8f9c-d9ee2c4e1024",
+   "a34738db-316b-5709-9f73-5dbe5a646e92",
+   "cc54e1c5-f4ad-5afa-a848-f2a45a16231c",
+   "796933af-7e22-58d5-93d3-67ae5be8e354"
+  ],
+  "imported_mission_run_ids": [
+   "b5286850-240d-4764-8a3b-9c3fb6988484",
+   "c69a5bb0-0aa1-408b-8f34-b491388b5d4e",
+   "d9aa62e8-e036-4d93-8603-f733a7dd0d87",
+   "c2fe4e7c-3ace-4a01-87ba-837fb4aac25c",
+   "2bda9ebe-83a2-4dd1-aa00-370ed598ba10",
+   "29a41ce2-5ac8-4bce-9ed8-36f37f6c3015",
+   "ec06db6b-306b-4381-8531-4f121c4a9715",
+   "4037d316-c2a0-428e-b165-b0431dcea1ab",
+   "5c2eb78f-569c-4814-9b26-38ce0b1749e3",
+   "95188adf-94f4-499a-8c6d-3cf705feb1e0"
+  ],
+  "imported_workflow_run_ids": [
+   "04b332329dc94751a19633d98304e8a1",
+   "2128d0fe07494ee2b2fb310ab982812c",
+   "3043ee689ae642348afdfaa81ad2a074",
+   "41622bf16ad0499ab756306b4e00b11b",
+   "43fab45e0152473c9a63a0d34540a2c6",
+   "4fa8364484fb46e3974dcf67aa143447",
+   "68d07028f8604ff3b1539495249117e3",
+   "79f520ae10a840ecaaa334265bfe6b65",
+   "84e320bae106418dbd1a39dab444a6a7",
+   "87bb2edd8340495ca4b05d6a9740e611",
+   "8bdf883351f248e192fe755e797cd493",
+   "92c266e2096e494094656479874652b7",
+   "953b36d6431e430191457e626db4495c",
+   "a8d4d0f8aa4e45d5a524ce7fb299c698",
+   "d11dfdeb6b234ca6bdcbfa2bc47103a1",
+   "d589ab92b5a444fc801d5bbb64b6b87e",
+   "e88f13ad203748f48c1a26b916cd03e8"
+  ],
+  "imported_cost_record_ids_count": 143,
+  "imported_cost_record_ids": [
+   "02446a594d1148d0ba0705c06232e65d",
+   "048db099239d4c9fae46d299e16c34e8",
+   "0576371b6acc45e1b519da9def7aa94e",
+   "075b4ba77ac24735ab58625afabd7bb0",
+   "076e8a83c35f4712a3a4fcf63b58c8e9",
+   "07b8cec8f57e419ba9f722b5cab9d65d",
+   "07c8f0f8685845218836eb7dbf1475e0",
+   "08082a657a774f919bb9f0ce81d06a7e",
+   "09a8386ada6944a19cfb389d43cc5166",
+   "09e538909e3844faae137438938c7fd1",
+   "0b35e946100b445ea5aae6d6282d2725",
+   "111adbcde97245838cc891d05fd97943",
+   "11bed8b84d6d411ea0523de790b877d3",
+   "122b4e09543c4e44b94a2c245d21620b",
+   "125ad778c98a43f183e4a24aed4e9fd4",
+   "14fc3b055a4e4a79a8da971151abbfa6",
+   "156c3fd86a6649bfbca9f5431aca2340",
+   "17622b52d0044c6784923d884d076863",
+   "181f453a7bd448d9a6259f932e31dc4c",
+   "186bfeea42654c65a4a1ef6600ea8f37",
+   "1b1aae1bd8554b98a9a97146104b9647",
+   "1fe7892daf9f41d9a10eeeef2a36fe13",
+   "282f441bbe2c4fc7a08fea2b04e015bd",
+   "284644cfe7044a16bec702390b4bed1e",
+   "28a4605c7d514b8b861685f410ec91b3",
+   "2aaf49e7d0e74d5db005afd95b881d9e",
+   "2b6b159ef839445dacb2c21b96dc3747",
+   "2bdc8789450d4fe08acf9ea5256988fe",
+   "2ea5d4ddbb5c44dba3e5ede2bbdb1893",
+   "304351094cbf46b7888e335ec289fcb7",
+   "32400a62483147118bc51abf8646e117",
+   "33f90ab3fe0f48f8a58b535074d85f17",
+   "35f9746186794381a881de717568ade1",
+   "37f8ae9cf7cc4b78bad3d5e06ecd8a8b",
+   "383ed6dc2aa44e51baf00910b58a707e",
+   "3867385f98d142779193b172f88bfbf3",
+   "3afae95dd7ab48a282d99e642431bd45",
+   "4168a0d86da54bcaad6d6affe7aa1734",
+   "41934479c9d74893aa09e37cadd12919",
+   "4323573f3f2144b8ac924bb601c2c9d0",
+   "435166f3e79b4323acd2b7d66cc4496b",
+   "44a7f405929043d1a06ad4c40610fec6",
+   "4622753e78e640aa86c33c37eb6cfbf8",
+   "4628441a4f6241d8b7916127609dc81a",
+   "47a146a27739484c9e20b1bdea9b42db",
+   "485922687f09439b8cd06a2d7fff99ca",
+   "49cbb0ed992d4de78cf29fc3708153ec",
+   "4aee77286d3140c8a620a3cc2fec05d0",
+   "4c3a7d21f9b74bb481c1fd19d3f27d28",
+   "50c4ef77c1a94b58a11ba0ee04965a6b",
+   "5329620ca56342c6a464b67a4525e8f7",
+   "554521abae8142ab9899d073f8714f2d",
+   "56947df52c294dec9d2adb5fecf8d2d9",
+   "56ae3ae5565a4685b86c88c721cb4c0e",
+   "57be85b0ef6649bea5546acca4cd5d16",
+   "5c09b8cbe3c34a2f8cc2293a91f241dd",
+   "5df7b92f31894ba3bdab60cb9f50a137",
+   "5e6837aa1b1042caa9c5e69727e7dd82",
+   "5f378b0975e54b2cb0ce78932d9c3372",
+   "60732b05c8054b67aafe87fe4297da8a",
+   "623c0aff9f054ac49eaed2fc372817a4",
+   "64226b178bbb4e43a7a435ebc9d598ba",
+   "65d72fc4ff3a443b8e487521c9d68589",
+   "660ff8baec8b44c29eca3f03f60aa56a",
+   "68a07986067b42b0871a264b0de11301",
+   "68fc7735baec4af6bf1845d6dc2fe2e7",
+   "6a934760928c439e88ee9e628282ab4b",
+   "6b1068612f574a61b8b0bf8f32ff6130",
+   "6eb1b629f025428cb39281d144763014",
+   "7189e2515dce4373ab8222b2965c415e",
+   "724029fb05cd4a3d9bb30c824531037c",
+   "72cb716d212e4e56a2274fcdc443e968",
+   "740f8a0234034556b2ec299a18ed6414",
+   "7b0877b3008c454da324768ca2e8d2d2",
+   "7fda3da615a1439abaa1425d9056f216",
+   "80a100fdc47f4e61a2b194f53515d6da",
+   "8187b6506f2441169aede1671b1a8627",
+   "8547d0edbe2e4bc392143e7cd8cc626f",
+   "8983747aca844726afa8acd7112b4a84",
+   "920f30aa2cdf4ec6b765a9014c1bb35c",
+   "921680029a684e6ca746a587dbe7525e",
+   "9240c43680424f999d796771a36e572a",
+   "9311229154774154b0c58a336fb0e3d2",
+   "958552dc383a417b96642bc13c5a0a2c",
+   "95b26a8f98bc40aa9201d3312d7c90a7",
+   "96891221d67f4785814f9ee89bac5037",
+   "97773cd37fab4b24941f483318ed5cd4",
+   "9878f12bab024b5f95a51e389dbbc3c7",
+   "996e51e614ac4018a7631e9377dda7c5",
+   "9a2eb960219c41a8a70dce7fd24f8629",
+   "9dbc888ccbe244d098f891eea2e4db1c",
+   "9e4ff33d50b446ddb5e20616dd039c71",
+   "a00eb9b686b84d5596071e57bb70e8a9",
+   "a4b9859a4be84002a331ca8e5cff876b",
+   "a533a01dd867479ea3254d5f05a9fbe0",
+   "a56a58504d3b4d14a210095591220194",
+   "a6bc2775311b487b83e57d223d088dac",
+   "a731581d30ed4d70beefc99e355455b8",
+   "acbec7da7e6449aaa6093aa6ec294050",
+   "ad2df4a5576840cf971ece1a28688080",
+   "ae44616c3360462a94a8c1ed8545683d",
+   "ae55e4fa32d34ec79d013eb6db320bc2",
+   "b036c2b3bd6441638111d7771b0d7656",
+   "b1abc7b687804c758f3f41eca8c5dd94",
+   "b354b68e657d4d57a7f4a80a4cb98b38",
+   "b3b9b42786dc481393ed98c654959044",
+   "b50345ac38b240b697b55af79b99743b",
+   "b942529c263a477cb80cd44782dc425f",
+   "c22586d9e6564d56af27ad2c5ce31c04",
+   "c487cf0997244f7fa56385fad6317fe8",
+   "c6f1eaee09a94e0d8bd189cb2c55131c",
+   "c7cb8c2f6228457bbd90ec1b3e124343",
+   "c8fd2644a0db4203aa6e29576b8b33a5",
+   "c9dff54c4e85426383e2701beae0ad35",
+   "caccdbb1345a477fafc27361c857d4d6",
+   "cd373240aa0b46da9fec9047d4950d3b",
+   "d3691b2430f04249ba9af566d76426d1",
+   "d63a53437bca48bab8789b17499231ae",
+   "d6933460d2554b159241dcbf5950fafc",
+   "d756bedf85cc43ae9f317152c4850005",
+   "d8e85f6d6da24bf5954990c0379bf4d9",
+   "d977513a76fa428ea42274d569004fa2",
+   "daf37e7fa5e945339c6021fd1c38f1b4",
+   "db2eb728e5834420bd2fc3c190bff494",
+   "dd7d529c922a4a539c8599d9facfd7ec",
+   "ddb84b8592e44de0976c851942b43128",
+   "ddfded2553414bf292b4743475a79b2f",
+   "de3be4c46e0344a5beceaca815904716",
+   "deb7df21c4ed4f45b618bca6e4f2ce93",
+   "dfc91debbb9c44009d9c6bb7d646fad5",
+   "e3937ded702a4189be538f29829bc9d4",
+   "e77da07020f44211ac26b5ae3c49af86",
+   "e94ce52ce6ec4a54ac6011032c56e542",
+   "ea4d191f0ad34338ab2fa056c7125ae6",
+   "ea6200022233473586f1937c005f6ba9",
+   "ec23c6a2594c4549bb39de6972004718",
+   "ed1eccd278e540d4b5c651e0b26f243f",
+   "ee3221eb666848b0b46684b6fa94d57e",
+   "ee439794b40d42639a25ea39ec289a89",
+   "eff4b00e0ff6493bb9243c2702f2b32c",
+   "f0cd0fa4ed7a4c30b5896cf7f55c9843",
+   "f15c112a17a44d5bb84a1e73acaab833",
+   "f5871f7a5b0f46748e3acd9b780ec85c"
+  ]
+ },
+ "applied": false
+}
