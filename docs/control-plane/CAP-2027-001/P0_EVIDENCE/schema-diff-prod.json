@@ -1,0 +1,1200 @@
+{
+ "database_url": "postgresql://postgres@127.0.0.1:55432/<db>",
+ "tables_in_db": 41,
+ "tables_in_models": 41,
+ "missing_tables": [],
+ "extra_tables": [],
+ "column_diffs": {
+  "activities": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "agent_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "project_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "type",
+     "model_type": "varchar(15)",
+     "db_type": "varchar(12)",
+     "model_nullable": false,
+     "db_nullable": false
+    }
+   ]
+  },
+  "agent_executions": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "agent_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "completed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "task_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "agents": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "current_task_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "last_heartbeat",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "provider",
+     "model_type": "varchar(10)",
+     "db_type": "varchar(10)",
+     "model_nullable": false,
+     "db_nullable": true
+    },
+    {
+     "column": "runtime",
+     "model_type": "varchar(11)",
+     "db_type": "varchar(11)",
+     "model_nullable": false,
+     "db_nullable": true
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "audit_events": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "timestamp",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": false,
+     "db_nullable": false
+    }
+   ]
+  },
+  "budget_reservations": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "actual_usd",
+     "model_type": "float",
+     "db_type": "double precision",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "estimated_usd",
+     "model_type": "float",
+     "db_type": "double precision",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "mission_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": false,
+     "db_nullable": false
+    }
+   ]
+  },
+  "commercial_opportunities": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "follow_up_date",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "value_potential",
+     "model_type": "float",
+     "db_type": "double precision",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "connections": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "last_check",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "context_packs": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "cost_records": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "cost_usd",
+     "model_type": "float",
+     "db_type": "double precision",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "timestamp",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": false,
+     "db_nullable": false
+    }
+   ]
+  },
+  "decisions": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "deliverables": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "author_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "project_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": false
+    },
+    {
+     "column": "sprint_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "task_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "email_accounts": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "evidence": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "signal_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    }
+   ]
+  },
+  "harnesses": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "lead_events": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "lead_hunt_runs": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "finished_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "lead_hunter_jobs": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "completed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "lead_lists": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "lead_proposals": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "sent_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "lead_saved_searches": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "leads": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "metrics": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "agent_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "project_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "recorded_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "target",
+     "model_type": "float",
+     "db_type": "double precision",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "value",
+     "model_type": "float",
+     "db_type": "double precision",
+     "model_nullable": false,
+     "db_nullable": false
+    }
+   ]
+  },
+  "mission_runs": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "completed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "mission_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "missions": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "completed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "project_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "requester_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "opportunities": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "applied_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "expires_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "posted_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "opportunity_views": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "viewed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "policies": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "projects": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "scout_runs": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "completed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "settings": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "signals": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "agent_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "mission_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "mission_run_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "sprints": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "project_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "task_dependencies": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "depends_on_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "task_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    }
+   ]
+  },
+  "tasks": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "assignee_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "completed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "due_date",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "parent_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "project_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "sprint_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "teams": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "tracking_events": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "received_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "value",
+     "model_type": "float",
+     "db_type": "double precision",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "user_memories": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "user_id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    }
+   ]
+  },
+  "users": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "id",
+     "model_type": "char(32)",
+     "db_type": "uuid",
+     "model_nullable": false,
+     "db_nullable": false
+    },
+    {
+     "column": "updated_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "workflow_runs": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "completed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "paused_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  },
+  "workflows": {
+   "missing_columns": [],
+   "extra_columns": [],
+   "type_or_nullable": [
+    {
+     "column": "completed_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "created_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    },
+    {
+     "column": "started_at",
+     "model_type": "datetime",
+     "db_type": "timestamp",
+     "model_nullable": true,
+     "db_nullable": true
+    }
+   ]
+  }
+ },
+ "index_diffs": {
+  "leads": {
+   "missing_in_db": [
+    "('ix_leads_job_id', ('job_id',))",
+    "('ix_leads_normalized_domain', ('normalized_domain',))",
+    "('ix_leads_normalized_name', ('normalized_name',))",
+    "('ix_leads_normalized_phone', ('normalized_phone',))",
+    "('ix_leads_region', ('region',))"
+   ],
+   "extra_in_db": []
+  },
+  "task_dependencies": {
+   "missing_in_db": [],
+   "extra_in_db": [
+    "('uq_task_dep', ('depends_on_id', 'task_id'))"
+   ]
+  }
+ },
+ "fk_diffs": {},
+ "alembic_version_table": false
+}

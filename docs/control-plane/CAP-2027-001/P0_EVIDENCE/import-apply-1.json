@@ -1,0 +1,161 @@
+{
+ "generated_at": "2026-12-25T21:19:04.220789+00:00",
+ "batch": "cp002-p0-20261225",
+ "target_db": "mc_staging_cp002",
+ "source": {
+  "missions": 28,
+  "mission_runs": 12,
+  "workflow_runs": 17,
+  "workflows": 8,
+  "cost_records": 143,
+  "projects": 5,
+  "users": 2
+ },
+ "demo_source": {
+  "missions": 10,
+  "mission_runs": 5,
+  "workflow_runs": 5,
+  "workflows": 4,
+  "cost_records": 94,
+  "projects": 3,
+  "users": 2
+ },
+ "classification": {
+  "missions_historical": 25,
+  "missions_test_or_synthetic": 3,
+  "missions_test_or_synthetic_names": [
+   "Test mission CLI",
+   "Test mission CLI",
+   "Mision WebMCP E2E"
+  ],
+  "cost_records_historical": 143,
+  "cost_records_demo_excluded": 94
+ },
+ "duplicates": {
+  "cost_dedupe_groups": 0,
+  "groups": []
+ },
+ "unresolved_relationships": {
+  "missions_project_missing": [
+   {
+    "mission_id": "81eba232-dd88-5803-aa7f-205921836796",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   },
+   {
+    "mission_id": "41b99075-427c-58be-bca0-b979e87b8125",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   },
+   {
+    "mission_id": "6760c1ed-a44c-55e9-94c4-a81640e4712f",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   },
+   {
+    "mission_id": "6b8b5712-df95-5f80-9fba-00a9c98a8f0b",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   },
+   {
+    "mission_id": "71a9d1fb-1179-5025-ba26-cf642f3cfb2c",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   },
+   {
+    "mission_id": "83ccc318-fc5a-5490-8f9c-d9ee2c4e1024",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   },
+   {
+    "mission_id": "a34738db-316b-5709-9f73-5dbe5a646e92",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   },
+   {
+    "mission_id": "cc54e1c5-f4ad-5afa-a848-f2a45a16231c",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   },
+   {
+    "mission_id": "796933af-7e22-58d5-93d3-67ae5be8e354",
+    "project_id": "797e172d-64c4-40ba-a444-3e5d3c0498db"
+   }
+  ],
+  "missions_requester_missing": [
+   {
+    "mission_id": "81eba232-dd88-5803-aa7f-205921836796",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "mission_id": "41b99075-427c-58be-bca0-b979e87b8125",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "mission_id": "6760c1ed-a44c-55e9-94c4-a81640e4712f",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "mission_id": "6b8b5712-df95-5f80-9fba-00a9c98a8f0b",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "mission_id": "71a9d1fb-1179-5025-ba26-cf642f3cfb2c",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "mission_id": "83ccc318-fc5a-5490-8f9c-d9ee2c4e1024",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "mission_id": "a34738db-316b-5709-9f73-5dbe5a646e92",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "mission_id": "cc54e1c5-f4ad-5afa-a848-f2a45a16231c",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   },
+   {
+    "mission_id": "796933af-7e22-58d5-93d3-67ae5be8e354",
+    "requester_id": "1ea0507d-995a-4d6f-a655-040fe09b8214"
+   }
+  ],
+  "mission_runs_mission_missing": [
+   {
+    "run_id": "c32082b0-bd98-4985-91bb-bfd92ed6d1f8",
+    "mission_id": "550621cc-b6cf-442b-823c-8354a429080f"
+   },
+   {
+    "run_id": "26483e72-2ce7-4f6e-8b26-1311deb80058",
+    "mission_id": "146d5e5d-8467-41de-8adc-06deb7f38abb"
+   }
+  ],
+  "mission_runs_workflow_run_missing": [],
+  "workflow_runs_workflow_missing": []
+ },
+ "before": {
+  "missions": 0,
+  "mission_runs": 0,
+  "workflow_runs": 0,
+  "cost_records": 8,
+  "projects": 6,
+  "users": 2,
+  "cost_total_usd": 0.012293,
+  "cost_unallocated": 8
+ },
+ "applied": true,
+ "inserted": {
+  "missions": 25,
+  "mission_runs": 10,
+  "workflow_runs": 17,
+  "cost_records": 143
+ },
+ "skipped_existing": {
+  "missions": 0,
+  "mission_runs": 2,
+  "workflow_runs": 0,
+  "cost_records": 0
+ },
+ "after": {
+  "missions": 25,
+  "mission_runs": 10,
+  "workflow_runs": 17,
+  "cost_records": 151,
+  "projects": 6,
+  "users": 2,
+  "cost_total_usd": 1.006531,
+  "cost_unallocated": 151
+ }
+}
