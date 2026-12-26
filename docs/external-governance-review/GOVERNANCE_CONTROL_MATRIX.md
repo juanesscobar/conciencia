@@ -1,77 +1,87 @@
 # GOVERNANCE_CONTROL_MATRIX.md
 
-Conciencia Governance Core — **UPDATED for G1** (`4516b91`) · 2026-12-26
-Baselines: public `383ac44` · stabilization `23bfbe7` · G0 evidence `28242dc` · G1 `4516b91` · prod `1f4ebf8` (unchanged, read-only)
+Conciencia Governance Core — **UPDATED for G2** (`58c2495`) · 2026-12-26
+Baselines: public `383ac44` · stabilization `23bfbe7` · G0 `28242dc` · G1 `4516b91` · **G2 `58c2495`** · prod `1f4ebf8` (unchanged, read-only)
 
-Legend: **ENFORCED** (implemented + observable/tested) · **PARTIAL** · **RFC** (specified only) · **NOT VERIFIED**.
-For G1 rows: static refs at G1 commit `4516b91`; dynamic tests = G0 harness after (`evidence/g1_harness_after.json`) and G1 PG tests (`tests/test_governance_g1_pg.py`).
+Legend: **ENFORCED** · **PARTIAL** · **RFC** · **NOT IMPLEMENTED** · **NOT VERIFIED**.
+Evidence: static refs at G2 commit; dynamic = original harness after (`evidence/g2_full_harness_after.json`)
++ G2 14-scenario harness (`evidence/g2_harness_results.json`) + PG tests (`test_governance_g2_pg.py` 13 passed,
+`test_governance_g1_pg.py` 11 passed).
 
-## A. Mission concurrency and authorization
+## A. Mission concurrency and authorization (G1 controls; regression checked G2-14)
 
-| ID | Control | G0 status | G1 status | Code path (G1) | Tests / dynamic | Forced violation proposal | Expected fail-closed | Bypass / unverified |
-|---|---|---|---|---|---|---|---|---|
-| C1 | Auth on control-plane routers (JWT) | ENFORCED | ENFORCED | `app/routers/*` | `test_auth.py` | — | 401/403 | public auth endpoints by design |
-| C2 | RBAC for approval + mission transition routes | PARTIAL | **ENFORCED (G1)** for approvals & rerun | `approval_service.require_approver` (`APPROVER_ROLES={admin,owner,ceo}`); `approve_gate`, `approve_mission_step`, `workflow_engine.approve_step`; routers pass `current_user`; CLI `--actor`→`actor_from_username` | S4 PASS (member → 403); `test_unauthorized_approver_rejected`, `test_missing_actor_identity_rejected` | member/viewer approve → 403; missing actor → 403/AuthorizationError | 403 / error | normal mission run (non-rerun) still allowed for any authenticated user (unchanged); RBAC still absent on other routes (G2) |
-| C3 | Single active mission run / atomic start | PARTIAL | **ENFORCED (G1)** | `mission_service.run_mission`: explicit `MISSION_STARTABLE_STATUSES` + CAS `UPDATE missions ... WHERE status IN (...)` + `MissionConflictError` (409); lock only for transition commit | S2 PASS (1 run/1 dispatch); `test_concurrent_mission_start_single_winner` | two concurrent `POST /missions/{id}/run` → one 200, one 409/400 | exactly one MissionRun | — |
-| C4 | Human approval gate pauses workflow | ENFORCED | ENFORCED (unchanged) | `workflow_engine.py` approval gate | `test_workflows.py:77`; S1/S2/S3 | — | pauses | gate still opt-in per workflow step |
-| C5 | Approval only from paused run/waiting step | ENFORCED | ENFORCED (unchanged, now inside locked tx) | `workflow_engine.approve_step` guard | S10 re-approval rejected; `test_audit_hardening.py` | re-approve completed → 400 | reject | — |
-| C6 | Atomic approval consumption (single resume) | PARTIAL | **ENFORCED (G1)** | `approve_step`: `SELECT ... FOR UPDATE` + `populate_existing`; re-check paused; decision+audit same commit; resume after commit releases lock | S3 PASS; `test_concurrent_approval_single_resume` | two concurrent approves → one resume | second gets ValueError / 400 | — |
-| C7 | Approver identity + role recorded | NOT IMPLEMENTED | **ENFORCED (G1)** | actor normalized `{id,username,role}` stored in step `approved_by` + AuditEvent.actor + payload.actor | S4 PASS; `test_authorized_approval_and_audit_persistence` | member approve → 403 and no step change | reject | — |
-| C8 | Approval bound to canonical action payload/target (digest) | RFC | RFC — unchanged (G2) | `ActionAuthorization` not implemented (grep 0) | S5 still VIOLATION | mutate task after pause → executed | should reject | entire binding unimplemented |
-| C9 | Approval expiry / revocation / single-use consume | RFC | RFC — unchanged (G2) | no fields/endpoints | S6 OUT_OF_SCOPE | approve after expiry/revoke → should reject | reject | unimplemented |
-| C10 | Execution-time revalidation | NOT IMPLEMENTED | NOT IMPLEMENTED (G2) | `_run_step` dispatch has no revalidation | — | change target/spec after approval | reject | unimplemented |
-| C11 | Mission `approval_policy` enforced | NOT IMPLEMENTED | NOT IMPLEMENTED (G2) | no reader in engine (`docs/SECURITY.md:54-55`) | S12 negative control | mission approval_policy with no gate → executes | should require gate | unchanged |
-| C12 | No bypass via alternative execution paths | PARTIAL | PARTIAL (approval identity unified; budget/other paths still open) | API mission approve/workflow approve + CLI approve now centralized via `approval_service` (G1); mission run (non-rerun) still allowed; `run_wf`/`run_agent` still bypass budget/approval gates | S8 still VIOLATION (budget bypass) | call `run_wf`/agent run without budget | budget/policy enforce | budget bypass (`run_wf`, `run_agent`, CLI workflow/agent) — G2 |
+| ID | Control | Status | Note |
+|---|---|---|---|
+| C1 | Auth on routers (JWT) | ENFORCED | unchanged |
+| C2 | RBAC on approval + rerun routes | ENFORCED (G1) | approver roles admin/owner/ceo; CLI `--actor`; G1 S4 PASS |
+| C3 | Atomic mission start (CAS, explicit transitions) | ENFORCED (G1) | S2 PASS |
+| C4 | Human approval gate pauses workflow | ENFORCED | unchanged |
+| C5 | Approval only from paused run | ENFORCED | unchanged |
+| C6 | Atomic approval consumption (row lock) | ENFORCED (G1) | S3 PASS |
+| C7 | Approver identity/role recorded | ENFORCED (G1) | `approved_by`, audit |
+| C8 | Approval bound to action payload/target | **RFC — G3** | S5 still VIOLATION |
+| C9 | Approval expiry/revocation/single-use | **RFC — G3** | S6 OUT_OF_SCOPE |
+| C10 | Execution-time revalidation | NOT IMPLEMENTED — G3 | unchanged |
+| C11 | `Mission.approval_policy` enforced | NOT IMPLEMENTED — G3 | unchanged |
+| C12 | No bypass via alternative paths | **PARTIAL → budget bypass closed (G2)**; policy/approval path gaps remain | S8 PASS; assistant/ask path excluded from claim (documented); non-mission workflow approval resume gap (P10) |
 
-## B. Budget enforcement (unchanged by G1 — assigned to G2/G3)
+## B. Budget enforcement (G2)
 
-| ID | Control | Status (G1) | Code path | Tests / dynamic | Notes |
+| ID | Control | G1 status | G2 status | Code path (G2) | Dynamic evidence |
 |---|---|---|---|---|---|
-| C13 | Pre-dispatch budget authorization | PARTIAL | `mission_service.py` `budget_service.authorize` only on mission-run path | S1 PASS; S8 VIOLATION | unchanged by G1 |
-| C14 | Concurrent spending enforcement | PARTIAL | `budget_service.py` process-local `RLock`; no DB lock | S7 VIOLATION (4×0.4 vs 0.6) | G2 |
-| C15 | Actual-cost reconciliation | PARTIAL | `budget_service.commit` over_estimate; no invoice reconciliation | `test_budget_resilience.py` | G2 |
-| C16 | Idempotent reservation/retry | PARTIAL | unique `idempotency_key` | S10 idempotent same id PASS | unchanged |
-| C17 | Ambiguous provider failure cost | PARTIAL | `llm_harness` cost recorded on success only; best-effort persist | `test_llm_harness.py` | G2 |
-| C18 | Reservation expiry / crash recovery | PARTIAL | no expiry/reaper | S9 VIOLATION (stuck reserved) | G2 |
-| C19 | Budget eligibility parsing | ENFORCED (basic) | `_limit_from_mission` | `test_budget_service.py` | unchanged |
-| C20 | Budget increase approver | PARTIAL | `request_increase` requires string `approved_by` + AuditEvent | `test_budget_service.py` | unchanged |
+| C13 | Pre-dispatch budget authorization on all supported dispatch paths | PARTIAL (mission only) | **ENFORCED** | `budget_service.authorize_dispatch`; mission_service, routers workflows/agents, CLI workflow/agent run | S7/S8 PASS; G2-1/2/3/4; G2-14 |
+| C14 | Concurrent spending enforcement across workers/processes | PARTIAL (process RLock) | **ENFORCED** | PG `pg_advisory_xact_lock` sorted scopes + atomic sum in transaction; no process-local lock authoritative on PG | G2-2 (no-widen + widen), G2-3 (10 workers), G2-12; PG tests |
+| C15 | Actual-cost reconciliation (estimate vs actual) | PARTIAL | PARTIAL (improved: settle actual, `over_estimate`, attribution meta) | `settle()`; snapshot `settled_usd` | G2-11; contract §9 provider limits (no invoice reconciliation) |
+| C16 | Idempotent reservation / retry | PARTIAL | **ENFORCED** (key + request_hash binding: operation/scope/mission/amount/actor) | `authorize_dispatch` request_hash; `BudgetConflict` | G2-5, G2-7; PG tests |
+| C17 | Ambiguous provider failure handling | PARTIAL | **ENFORCED (lifecycle)** — `mark_uncertain`, never auto-released | `mark_uncertain`; `is_ambiguous_error` in workflow/agent paths | G2-10; PG test |
+| C18 | Reservation expiry / crash recovery / reaper | PARTIAL | PARTIAL — no expiry/reaper (G4) | — | S9 still VIOLATION (G4) |
+| C19 | Budget eligibility parsing | ENFORCED | ENFORCED | `_limit_micros_from_mission` | PG tests |
+| C20 | Budget increase approver + audit | PARTIAL | PARTIAL (audit now in same transaction; approver string still self-asserted) | `request_increase` + `_audit(commit=False)` | `test_budget_service` |
+
+### New G1/G2 controls
+
+| ID | Control | Status | Code path | Dynamic evidence |
+|---|---|---|---|---|
+| C28 | Request-level idempotency for mission start (G1) | ENFORCED | `MissionRun.idempotency_key` + header/CLI | S10; G2-14 |
+| C29 | Explicit authorized rerun of completed mission (G1) | ENFORCED | `require_rerun_authority`; API `rerun`; CLI `--rerun` | S10; G1 PG tests |
+| C30 | Transactional mission transition audit (G1) | ENFORCED | `mission_state_changed` AuditEvent same tx | G1 PG tests |
+| C31 | Atomic DB-backed reservation locking / deterministic scope order (G2) | **ENFORCED** | `_lock_scopes` sorted advisory xact locks; `_scope_used_micros` in-tx | G2-2/3/12 |
+| C32 | Exact monetary arithmetic in integer micro-USD (G2) | **ENFORCED** | `usd_to_micros`/`micros_to_usd`, `estimated_micros`/`actual_micros` | PG `test_exact_micro_arithmetic` |
+| C33 | Unified governed dispatch boundary (G2) | **ENFORCED** (supported paths) | shared `authorize_dispatch`/`settle`/`release`/`mark_uncertain` | S8; G2-4 |
+| C34 | Settlement lifecycle reserved/settled/released/uncertain (G2) | **ENFORCED** | `settle`/`commit`, `release` (blocks uncertain), `mark_uncertain` | G2-6/9/10; PG tests |
+| C35 | Budget audit records transactionally consistent (G2) | **ENFORCED** | AuditEvent created/settled/released/uncertain in same tx; denied after rollback | G2-8; PG tests; schema |
+| C36 | Request/idempotency binding incl. actor & operation (G2) | **ENFORCED** (budget; approval actor-bound) | request_hash; approval idem checks actor id | G2-7; G1 tests updated |
+| C37 | Settlement idempotency / duplicate safety (G2) | **ENFORCED** | duplicate settle → no double count | G2-6; PG test |
 
 ## C. Audit and evidence
 
-| ID | Control | G0 status | G1 status | Code path (G1) | Tests / dynamic | Notes |
-|---|---|---|---|---|---|---|
-| C21 | Append-only audit events | PARTIAL (convention only) | PARTIAL (unchanged immutability) | `models/audit.py` | `test_audit.py` | no DB constraint/hash chain — G2 |
-| C22 | Approval decisions recorded in audit trail | NOT IMPLEMENTED | **ENFORCED (G1)** | `workflow_engine.approve_step` writes `approval_granted`/`approval_rejected` AuditEvent (`commit=False` before the single commit) | S11 PASS (0→1 approval audit); `test_authorized_approval_and_audit_persistence` | payload: actor, workflow_run_id, step, approval_ref, decision, previous/resulting state, decided_at, idempotency_key, correlation |
-| C23 | Event/log immutability + tamper detection | NOT IMPLEMENTED | NOT IMPLEMENTED (G2) | JSON columns mutable; no hash chain | — | unchanged |
-| C24 | Transactional consistency of decision + audit | PARTIAL | **ENFORCED (G1)** for approvals/mission transitions | audit added commit=False in same session before `db.commit()`; rollback on failure | `test_transaction_rollback_leaves_no_audit` | separate `_log_event` still commits after; acceptable |
-| C25 | Referential integrity evidence/decisions | PARTIAL | PARTIAL (mission/signal FKs kept; **no evidence→approval FK**) | `models/signal.py` | S11 `has_approval_link_column=false` | G2 |
-| C26 | Durable system logs / retention | PARTIAL | PARTIAL (unchanged) | `system_logger.py` deque(200) | — | G2 |
-| C27 | Evidence traceability from outputs | PARTIAL | PARTIAL (unchanged) | `signal_service.extract_from_mission` | S11 signal=1/evidence=2 linked to mission | content is model output (untrusted) |
-
-### New G1 controls
-
-| ID | Control | Status | Code path | Tests |
+| ID | Control | G1 | G2 | Notes |
 |---|---|---|---|---|
-| C28 | Request-level idempotency for mission start | **ENFORCED (G1)** | `MissionRun.idempotency_key` unique + `mission_service.run_mission` lookup/conflict + `Idempotency-Key` header / CLI option | `test_concurrent_duplicate_idempotency_key_single_run`, `test_idempotency_key_reuse_on_other_mission_rejected`, S10 |
-| C29 | Explicit authorized rerun of completed mission | **ENFORCED (G1)** | `MISSION_RERUNNABLE_STATUSES` + `require_rerun_authority`; API `rerun=true`; CLI `--rerun` | S10 PASS; `test_invalid_state_transitions_and_explicit_rerun` |
-| C30 | Transactional mission state transition audit | **ENFORCED (G1)** | `mission_state_changed` AuditEvent with `previous_state`/`resulting_state`/reason in same tx as CAS or `_sync_mission_run` | `test_authorized_approval_and_audit_persistence` |
+| C21 | Append-only audit events | PARTIAL | PARTIAL | no DB trigger/hash chain (G4) |
+| C22 | Approval decisions in audit trail | ENFORCED | ENFORCED | unchanged |
+| C23 | Event/log immutability + tamper detection | NOT IMPLEMENTED | NOT IMPLEMENTED — G4 | unchanged |
+| C24 | Transactional consistency decision + audit | ENFORCED | ENFORCED (also budget transitions G2) | same-tx commits |
+| C25 | Referential integrity evidence/decisions | PARTIAL | PARTIAL | evidence→approval FK still G3; budget meta attribution added |
+| C26 | Durable system logs / retention | PARTIAL | PARTIAL | unchanged |
+| C27 | Evidence traceability from outputs | PARTIAL | PARTIAL | unchanged |
 
-## D. RFC-only guarantees (unchanged — G2)
+## D. RFC-only guarantees (G3/G4)
 
-| Guarantee (`APPROVAL_CONTRACT_REVIEW.md`) | Status |
+| Guarantee | Status |
 |---|---|
-| `ActionAuthorization` record + migration + indexes | RFC — absent |
-| RFC 8785 canonical JSON + SHA-256 digest binding | RFC — absent |
-| approve/revoke/consume/read APIs with `approve_infrastructure_action` | RFC — absent |
-| `pending → approved → consuming → consumed → executing → verified` states | RFC — absent |
-| pre-execution authorization submit + provider revision/CAS check | RFC — absent |
-| Signals/Evidence correlated to request/decision/attempt/verification | RFC — absent (S11) |
+| `ActionAuthorization` record/lifecycle/digest/target/TTL/revoke/consume | RFC — G3 |
+| Execution-time revalidation | G3 |
+| Tamper-evident audit / evidence↔approval FK | G3/G4 |
+| Transactional outbox / worker fencing / lease-reaper / crash recovery | G4 |
 
-## E. Coverage summary (G1)
+## E. Coverage summary (G2)
 
-- New tests: 11 PG-only regression tests (`test_governance_g1_pg.py`), all passing; existing tests
-  updated to use `approver_headers` (admin) for approvals; full app suite 460 passed / 1 skipped.
-- Closed in G1: S2, S3, S4, S10, S11 (harness after).
-- Still open (explicitly NOT resolved): S5 (binding), S6 (expiry/revocation), S7 (budget concurrency),
-  S8 (budget bypass paths), S9 (crash recovery), plus C8–C12, C14–C18, C21, C23, C25–C27.
-- Production (`1f4ebf8`) was NOT changed; G1 is local branch `governance/g1-atomic-authorization`.
+- Original harness: S1 PASS, S2 PASS, S3 PASS, S4 PASS, S5 VIOLATION, S6 OUT_OF_SCOPE, **S7 PASS,
+  S8 PASS**, S9 VIOLATION (G4), S10 PASS, S11 PASS, S12 negative control detected.
+- G2 14-scenario harness: 14/14 PASS. G2 PG tests 13 passed; G1 PG tests 11 passed; full app suite
+  460 passed / 2 skipped (PG-only modules without env).
+- Closed by G2: S7, S8 budget bypass; budget idempotency binding; budget audit; settlement/
+  uncertainty lifecycle; multiple scopes.
+- Still open (NOT claimed resolved): S5 (G3), S6 (G3), S9 (G4), C8–C11 (G3), C18 (G4), C21/C23
+  (G4), C25 evidence link (G3).
+- Production untouched (`1f4ebf8`); G2 local branch only.
