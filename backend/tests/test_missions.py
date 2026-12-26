@@ -88,7 +88,7 @@ def test_mission_run_happy_path(client, auth_headers):
     assert len(res.json()) == 1
 
 
-def test_mission_run_con_aprobacion(client, auth_headers):
+def test_mission_run_con_aprobacion(client, auth_headers, approver_headers):
     """research tiene step approval → queda waiting_approval y se puede aprobar."""
     res = client.post("/api/v1/missions/", headers=auth_headers, json={
         "name": "Research con gate",
@@ -106,7 +106,7 @@ def test_mission_run_con_aprobacion(client, auth_headers):
     assert res.json()["status"] == "waiting_approval"
 
     # aprobar step 2 (índice del approval en research: 0,1,2 → step 2)
-    res = client.post(f"/api/v1/missions/{m['id']}/approve", headers=auth_headers, json={
+    res = client.post(f"/api/v1/missions/{m['id']}/approve", headers=approver_headers, json={
         "step_index": 2, "approved": True,
     })
     assert res.status_code == 200, res.text

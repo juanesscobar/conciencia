@@ -1,6 +1,6 @@
 """Workflow router — crear workflows declarativos y ejecutarlos."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
@@ -155,7 +155,13 @@ def get_run(run_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/runs/{run_id}/approve", response_model=RunResponse)
-def approve_run(run_id: str, req: ApprovalRequest, db: Session = Depends(get_db)):
+def approve_run(
+    run_id: str,
+    req: ApprovalRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     from app.services import approval_service
 
     run = db.query(WorkflowRun).filter(WorkflowRun.id == run_id).first()
@@ -164,7 +170,13 @@ def approve_run(run_id: str, req: ApprovalRequest, db: Session = Depends(get_db)
     try:
         # audit §12: approval_service valida que el run esté paused/waiting_approval
         # y reutiliza el path de misión (MissionRun/signals/evidence sync).
-        run = approval_service.approve_gate(db, run_id, run.current_step, req.approved)
+        # G1: actor identity + RBAC + atomic consumption.
+        run = approval_service.approve_gate(
+            db, run_id, run.current_step, req.approved,
+            actor=current_user, idempotency_key=idempotency_key,
+        )
+    except approval_service.AuthorizationError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return RunResponse(**run.to_dict())

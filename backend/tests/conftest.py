@@ -104,3 +104,33 @@ def auth_token(client):
 @pytest.fixture
 def auth_headers(auth_token):
     return {"Authorization": f"Bearer {auth_token}"}
+
+
+@pytest.fixture
+def approver_headers(client):
+    """Registered user promoted to an approver role (G1 RBAC: admin/owner/ceo).
+
+    Approval endpoints now require an authenticated actor with approver authority,
+    so approval tests use this fixture instead of the default (member) test user.
+    """
+    client.post("/api/v1/auth/register", json={
+        "email": "approver@test.com",
+        "username": "approver",
+        "password": "test123",
+        "display_name": "Approver",
+    })
+    from app.models.user import User
+
+    s = TestingSessionLocal()
+    try:
+        user = s.query(User).filter(User.username == "approver").first()
+        if user is not None:
+            user.role = "admin"
+            s.commit()
+    finally:
+        s.close()
+    res = client.post("/api/v1/auth/login", json={
+        "username": "approver",
+        "password": "test123",
+    })
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}

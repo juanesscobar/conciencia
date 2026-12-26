@@ -1927,8 +1927,13 @@ def mission_plan(
 def mission_run(
     mission_id: str = typer.Argument(..., help="ID de la misión (UUID o corto M-6998bc52)"),
     json_out: bool = typer.Option(False, "--json"),
+    rerun: bool = typer.Option(False, "--rerun", help="Rerun explícito autorizado de una misión completada"),
+    actor: Optional[str] = typer.Option(None, "--actor", help="Usuario aprobador (requerido para --rerun); o env CONCIENCIA_ACTOR"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key para idempotencia por request"),
 ):
     """Ejecuta la misión (crea MissionRun + corre el workflow)."""
+    from app.services import approval_service
+
     db = _make_session()
     try:
         mid = _resolve_uuid(db, mission_id, "mission")
@@ -1936,7 +1941,24 @@ def mission_run(
         if not m:
             console.print(f"Misión no encontrada: {mission_id}. Probá: conciencia mission list", style="red")
             raise typer.Exit(1)
-        run = mission_service.run_mission(db, m)
+        actor_name = actor or os.getenv("CONCIENCIA_ACTOR")
+        actor_obj = None
+        if actor_name:
+            try:
+                actor_obj = approval_service.actor_from_username(db, actor_name)
+            except approval_service.AuthorizationError as e:
+                console.print(f"Error: {e}", style="red")
+                raise typer.Exit(1)
+        elif rerun:
+            console.print("Error: --actor (o CONCIENCIA_ACTOR) es requerido para --rerun", style="red")
+            raise typer.Exit(1)
+        try:
+            run = mission_service.run_mission(
+                db, m, rerun=rerun, actor=actor_obj, idempotency_key=idempotency_key
+            )
+        except (ValueError, approval_service.AuthorizationError) as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
         if json_out:
             _json(run.to_dict())
             return
@@ -2390,6 +2412,8 @@ def approve(
     mission_id: str = typer.Argument(..., help="Mission ref (M-xxxxxxxx / UUID) or workflow-run ref (W-xxxxxxxx)"),
     step_index: Optional[int] = typer.Argument(None, help="Step index; optional when only one gate is pending"),
     reject: bool = typer.Option(False, "--reject", help="Reject instead of approve"),
+    actor: Optional[str] = typer.Option(None, "--actor", help="Username del aprobador (rol admin/owner/ceo); o env CONCIENCIA_ACTOR"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key para requests duplicados"),
 ):
     """Approve or reject a pending human-approval gate (mission or workflow run)."""
     from app.services import approval_service
@@ -2454,7 +2478,19 @@ def approve(
                     _render_approval_rows(matches)
                     raise typer.Exit(1)
 
-        wf_run = approval_service.approve_gate(db, wf_run_id, int(step_index), approved=not reject)
+        actor_name = actor or os.getenv("CONCIENCIA_ACTOR")
+        if not actor_name:
+            console.print("Error: --actor (o CONCIENCIA_ACTOR) es requerido para aprobar/rechazar (identidad del aprobador)", style="red")
+            raise typer.Exit(1)
+        try:
+            actor_obj = approval_service.actor_from_username(db, actor_name)
+        except approval_service.AuthorizationError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        wf_run = approval_service.approve_gate(
+            db, wf_run_id, int(step_index), approved=not reject,
+            actor=actor_obj, idempotency_key=idempotency_key,
+        )
         action = _t("Rejected", "Rechazado") if reject else _t("Approved", "Aprobado")
         console.print(f"{action} step {step_index} de gate {gate_label}")
         console.print(f"   Run status: {wf_run.status}")
@@ -2462,7 +2498,7 @@ def approve(
             console.print(_t("   Next step is waiting for approval", "   Siguiente step esperando aprobacion"))
         elif wf_run.status == "completed":
             console.print(_t("   Mission completed", "   Mision completada"))
-    except ValueError as e:
+    except (ValueError, approval_service.AuthorizationError) as e:
         console.print(f"Error: {e}", style="red")
         raise typer.Exit(1)
     finally:
@@ -2473,9 +2509,11 @@ def approve(
 def reject(
     mission_id: str = typer.Argument(..., help="Mission ref (M-xxxxxxxx / UUID) or workflow-run ref (W-xxxxxxxx)"),
     step_index: int = typer.Argument(..., help="Step index to reject"),
+    actor: Optional[str] = typer.Option(None, "--actor", help="Username del aprobador (rol admin/owner/ceo); o env CONCIENCIA_ACTOR"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key para requests duplicados"),
 ):
     """Reject a pending approval gate (alias of approve --reject)."""
-    approve(mission_id=mission_id, step_index=step_index, reject=True)
+    approve(mission_id=mission_id, step_index=step_index, reject=True, actor=actor, idempotency_key=idempotency_key)
 
 
 @app.command("status")

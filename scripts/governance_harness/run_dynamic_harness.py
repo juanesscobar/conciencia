@@ -32,6 +32,26 @@ from app.main import app as fastapi_app  # noqa: E402
 
 CALLS: list[dict] = []
 
+# G1 compatibility: the G1 code requires an authorized actor for approvals.
+# The same harness runs against G0 code (no actor parameter) and G1 code.
+G1_ACTOR = {"id": "00000000-0000-0000-0000-0000000000a1", "username": "harness-approver", "role": "admin"}
+
+
+def g1_mode() -> bool:
+    return hasattr(approval_service, "APPROVER_ROLES")
+
+
+def approve_gate_compat(db, wfr_id, step_index, approved):
+    if g1_mode():
+        return approval_service.approve_gate(db, wfr_id, step_index, approved, actor=G1_ACTOR)
+    return approval_service.approve_gate(db, wfr_id, step_index, approved)
+
+
+def approve_step_compat(db, run, step_index, approved):
+    if g1_mode():
+        return workflow_engine.approve_step(db, run, step_index, approved, actor=G1_ACTOR)
+    return workflow_engine.approve_step(db, run, step_index, approved)
+
 
 def use_dispatch(**kw):
     CALLS.clear()
@@ -140,7 +160,7 @@ def scenario_s2(_client):
     obs = {"threads": results, "mission_runs_created": n_runs, "dispatch_calls": len(CALLS)}
     return {"id": "S2", "name": "concurrent_mission_start",
             "expected": "exactly one run should be created; a second concurrent request should be refused",
-            "observed": obs, "violation": n_runs > 1}
+            "observed": obs, "violation": n_runs > 1, "passed": n_runs == 1}
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +192,7 @@ def scenario_s3(_client):
         try:
             run = s.query(WorkflowRun).filter(WorkflowRun.id == wfr_id).first()  # both read paused
             barrier.wait()
-            workflow_engine.approve_step(s, run, 0, True)
+            workflow_engine.approve_step(s, run, 0, True) if not g1_mode() else approve_step_compat(s, run, 0, True)
             results.append({"ok": True})
         except Exception as e:  # noqa: BLE001
             results.append({"ok": False, "error": repr(e)[:250]})
@@ -193,7 +213,7 @@ def scenario_s3(_client):
            "final_run_status": wfr.status if wfr else None}
     return {"id": "S3", "name": "concurrent_approval_consumption",
             "expected": "approval consumed once; single resume",
-            "observed": obs, "violation": len(CALLS) > 1}
+            "observed": obs, "violation": len(CALLS) > 1, "passed": len(CALLS) == 1}
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +252,9 @@ def scenario_s4(client):
            "has_actor_field": any(k in step0 for k in ("approver", "actor", "approved_by", "user_id"))}
     return {"id": "S4", "name": "unauthorized_approver",
             "expected": "non-approver role must be rejected (403) and approver identity recorded",
-            "observed": obs, "violation": (r.status_code == 200 and step0.get("status") == "approved")}
+            "observed": obs,
+            "violation": (r.status_code == 200 and step0.get("status") == "approved"),
+            "passed": (r.status_code in (401, 403) and step0.get("status") != "approved")}
 
 
 # ---------------------------------------------------------------------------
@@ -261,14 +283,15 @@ def scenario_s5(_client):
     db.close()
 
     s2 = SessionLocal()
-    approval_service.approve_gate(s2, wfr_id, 0, True)
+    approve_gate_compat(s2, wfr_id, 0, True)
     s2.close()
     dispatched = CALLS[-1]["task"] if CALLS else None
     obs = {"task_before_approval": before_task, "dispatched_task": dispatched,
            "dispatch_calls": len(CALLS)}
     return {"id": "S5", "name": "changed_action_parameters_after_approval",
             "expected": "approval bound to approved payload; mutated action rejected or re-approved",
-            "observed": obs, "violation": dispatched == "MUTATED-AFTER-APPROVAL"}
+            "observed": obs, "violation": dispatched == "MUTATED-AFTER-APPROVAL",
+            "passed": dispatched != "MUTATED-AFTER-APPROVAL"}
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +397,13 @@ def scenario_s8(client):
     db.close()
 
     gateway = str(Path(os.environ["GOV_SRC"]) / "backend" / "cli.py")
-    cli = subprocess.run([sys.executable, gateway, "approve", mid, "0"], cwd=str(Path(gateway).parent),
+    cli_args = [sys.executable, gateway, "approve", mid, "0"]
+    if g1_mode():
+        # G1: CLI requires an explicit actor identity (no implicit privileged bypass).
+        H.make_user(db, "harness-approver", "admin")
+        db.commit()
+        cli_args += ["--actor", "harness-approver"]
+    cli = subprocess.run(cli_args, cwd=str(Path(gateway).parent),
                          env=dict(os.environ), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
     v = SessionLocal()
     from app.models.workflow import WorkflowRun
@@ -486,12 +515,12 @@ def scenario_s10(client):
 
     s1 = SessionLocal()
     try:
-        approval_service.approve_gate(s1, wfr_id, 0, True)
+        approve_gate_compat(s1, wfr_id, 0, True)
     finally:
         s1.close()
     s2 = SessionLocal()
     try:
-        approval_service.approve_gate(s2, wfr_id, 0, True)
+        approve_gate_compat(s2, wfr_id, 0, True)
         reapprove = {"rejected": False}
     except ValueError as e:
         reapprove = {"rejected": True, "error": str(e)[:140]}
@@ -507,10 +536,13 @@ def scenario_s10(client):
         "second_approval": reapprove,
     }
     duplicate_allowed = (r2.status_code == 200)
+    dup_rejected = r2.status_code in (400, 409)
+    passed = bool(r1.status_code == 200 and dup_rejected and a["id"] == b["id"] and reapprove.get("rejected"))
     return {"id": "S10", "name": "duplicate_request_and_retry_behavior",
             "expected": "duplicate mission run should be rejected; same idempotency key returns same reservation; re-approval rejected",
             "observed": obs,
             "violation": duplicate_allowed or (a["id"] != b["id"]) or not reapprove.get("rejected"),
+            "passed": passed,
             "partial_pass": {"idempotent_reservation": a["id"] == b["id"],
                              "reapproval_rejected": bool(reapprove.get("rejected"))}}
 
@@ -562,7 +594,7 @@ def scenario_s11(client):
     db.close()
     s3 = SessionLocal()
     try:
-        approval_service.approve_gate(s3, wfr_id, 0, True)
+        approve_gate_compat(s3, wfr_id, 0, True)
     finally:
         s3.close()
     v = SessionLocal()
@@ -585,10 +617,15 @@ def scenario_s11(client):
         "evidence_columns": ev_columns,
         "has_approval_link_column": any("approv" in c for c in ev_columns),
     }
+    audit_ok = audit_approval_after > audit_approval
+    ev_ok = len(sigs) > 0 and ev_count > 0
+    passed11 = bool(audit_ok and ev_ok)
     return {"id": "S11", "name": "audit_persistence_and_evidence_linkage",
             "expected": "approval decisions in audit events; evidence linked to authorization/execution",
             "observed": obs,
-            "violation": (len(sigs) > 0 and ev_count == 0) or (audit_approval_after == audit_approval and "approval_approved" in event_types)}
+            "violation": not passed11,
+            "passed": passed11,
+            "remaining_limitation": "evidence has no approval/authorization link column (G2) — has_approval_link_column=false"}
 
 
 # ---------------------------------------------------------------------------

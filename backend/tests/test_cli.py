@@ -241,9 +241,15 @@ class TestTerminalV1:
         assert "conciencia approve" in res.stdout
 
     def test_approve_infers_single_pending_step(self, db):
+        from app.models.user import User
+        from app.services.auth import hash_password
+
+        db.add(User(email="approver@test.com", username="approver",
+                    hashed_password=hash_password("test123"), role="admin"))
+        db.commit()
         mission = self._seed_waiting_approval(db, [(0, "Human gate")])
 
-        res = runner.invoke(app, ["approve", f"M-{str(mission.id)[:8]}"])
+        res = runner.invoke(app, ["approve", f"M-{str(mission.id)[:8]}", "--actor", "approver"])
         assert res.exit_code == 0, res.stdout
         assert "Aprobado step 0" in res.stdout
 

@@ -120,7 +120,7 @@ def test_bloque_paralelo_falla_con_outputs_parciales(client, auth_headers, dev_a
     assert ok_child["output"] == "ok: tarea ok"
 
 
-def test_bloque_paralelo_seguido_de_aprobacion(client, auth_headers, dev_agent, fake_dispatch):
+def test_bloque_paralelo_seguido_de_aprobacion(client, auth_headers, approver_headers, dev_agent, fake_dispatch):
     """Parallel + approval gate: fan-in antes del gate, luego aprobación humana."""
     wf = _create_wf(client, auth_headers, [
         {
@@ -142,7 +142,7 @@ def test_bloque_paralelo_seguido_de_aprobacion(client, auth_headers, dev_agent, 
 
     run = client.post(
         f"/api/v1/workflows/runs/{run['id']}/approve",
-        headers=auth_headers,
+        headers=approver_headers,
         json={"approved": True},
     ).json()
     assert run["status"] == "completed"

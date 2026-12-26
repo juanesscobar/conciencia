@@ -531,31 +531,78 @@ def approve_step(db: Session, run: WorkflowRun, step_index: int, approved: bool,
                  team_id: Optional[str] = None,
                  harness_id: Optional[str] = None,
                  mission_ctx: Optional[dict] = None,
-                 agent_pool: Optional[List[str]] = None) -> WorkflowRun:
+                 agent_pool: Optional[List[str]] = None,
+                 *, actor=None, idempotency_key: Optional[str] = None) -> WorkflowRun:
     """Aprueba/rechaza el step que esperaba aprobación y continúa.
 
     Guard (audit §12): solo runs PAUSADOS esperando aprobación pueden aprobarse.
     Aprobar un run ya completado/failed/cancelled sería re-ejecutarlo — se
     rechaza con error claro (evita ejecuciones duplicadas).
+
+    G1: actor identity + RBAC (centralized approval_service), row-level lock
+    (SELECT ... FOR UPDATE + populate_existing) for atomic single-winner
+    consumption, idempotent duplicate handling, and an AuditEvent written in
+    the same DB transaction as the state change.
     """
-    if run.status != "paused":
-        raise ValueError(f"el run {run.id} no está esperando aprobación (status={run.status})")
-    wf = db.query(Workflow).filter(Workflow.id == run.workflow_id).first()
-    results = copy.deepcopy(run.step_results or [])
+    from app.services import approval_service
+
+    actor_norm = approval_service.require_approver(actor, action="approve" if approved else "reject")
+
+    # Lock the workflow_run row for the duration of the decision transaction.
+    locked = (
+        db.query(WorkflowRun)
+        .filter(WorkflowRun.id == run.id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    if locked is None:
+        raise ValueError(f"el run {run.id} no existe")
+
+    previous_state = locked.status
+    results = copy.deepcopy(locked.step_results or [])
+
+    # Idempotent duplicate request: same idempotency key + same decision on a step
+    # already decided -> return without re-consuming or re-executing.
+    if idempotency_key:
+        for r in results:
+            if (
+                r.get("step_index") == step_index
+                and r.get("status") in ("approved", "rejected")
+                and r.get("approval_idempotency_key") == idempotency_key
+            ):
+                if (r.get("status") == "approved") == bool(approved):
+                    db.commit()
+                    return locked
+                raise ValueError("Idempotency-Key reutilizada con una decisión distinta")
+
+    if locked.status != "paused":
+        raise ValueError(f"el run {locked.id} no está esperando aprobación (status={locked.status})")
+
+    wf = db.query(Workflow).filter(Workflow.id == locked.workflow_id).first()
     target = None
     for r in results:
         if r.get("step_index") == step_index and r.get("status") == "waiting_approval":
             target = r
             break
     if target is None:
-        raise ValueError(f"step {step_index} no está esperando aprobación en el run {run.id}")
+        raise ValueError(f"step {step_index} no está esperando aprobación en el run {locked.id}")
+
+    decided_at = datetime.utcnow().isoformat()
     target["status"] = "approved" if approved else "rejected"
-    target["approved_at"] = datetime.utcnow().isoformat()
-    run.step_results = results
-    run.status = "running" if approved else "cancelled"
-    run.paused_at = None
+    target["approved_at"] = decided_at
+    target["approved_by"] = {
+        "id": actor_norm.get("id"),
+        "username": actor_norm.get("username"),
+        "role": actor_norm.get("role"),
+    }
+    if idempotency_key:
+        target["approval_idempotency_key"] = idempotency_key
+    locked.step_results = results
+    locked.status = "running" if approved else "cancelled"
+    locked.paused_at = None
     # avanzar el puntero para que execute_workflow continúe DESPUÉS del step aprobado
-    run.current_step = step_index + 1
+    locked.current_step = step_index + 1
 
     if wf:
         if approved:
@@ -564,14 +611,53 @@ def approve_step(db: Session, run: WorkflowRun, step_index: int, approved: bool,
         else:
             wf.status = "cancelled"
             wf.completed_at = datetime.utcnow()
+
+    # G1 (P0-C): approval decisions and mission/workflow state transitions are
+    # audited in the SAME transaction as the state change (commit=False, then a
+    # single db.commit()). A rollback leaves no misleading audit row.
+    try:
+        from app.models.audit import audit
+        from app.models.mission import MissionRun
+
+        mr = db.query(MissionRun).filter(MissionRun.workflow_run_id == locked.id).first()
+        correlation = (str(idempotency_key)[:50] if idempotency_key else f"appr:{locked.id}:{step_index}")[:50]
+        audit(
+            db,
+            event_type="approval_granted" if approved else "approval_rejected",
+            actor=actor_norm.get("username") or actor_norm.get("id") or "unknown",
+            actor_type="user",
+            metadata={
+                "mission_id": str(mr.mission_id) if mr else None,
+                "workflow_run_id": locked.id,
+                "workflow_id": locked.workflow_id,
+                "step_index": step_index,
+                "step_name": target.get("step_name"),
+                "approval_ref": f"workflow_run:{locked.id}:step:{step_index}",
+                "decision": "approved" if approved else "rejected",
+                "previous_state": previous_state,
+                "resulting_state": locked.status,
+                "actor": actor_norm,
+                "decided_at": decided_at,
+                "idempotency_key": idempotency_key,
+            },
+            correlation_id=correlation,
+            commit=False,
+        )
+    except Exception:  # noqa: BLE001 — audit must not silently skip state change
+        db.rollback()
+        raise
+
+    # Commit state change + audit atomically, then release the row lock before
+    # any external execution (execute_workflow below runs without the lock held).
     db.commit()
-    _log_event(run, wf, "approval_approved" if approved else "approval_rejected",
+
+    _log_event(locked, wf, "approval_approved" if approved else "approval_rejected",
                step_index=step_index)
     if approved:
-        execute_workflow(db, run.workflow_id, run.id, team_id=team_id,
+        execute_workflow(db, locked.workflow_id, locked.id, team_id=team_id,
                          harness_id=harness_id, mission_ctx=mission_ctx,
                          agent_pool=agent_pool)
-    return run
+    return locked
 
 
 def pause_run(db: Session, run: WorkflowRun) -> WorkflowRun:

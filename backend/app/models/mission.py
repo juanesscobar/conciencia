@@ -108,6 +108,8 @@ class MissionRun(Base):
     id = Column(Uuid, primary_key=True, default=uuid.uuid4)
     mission_id = Column(Uuid, ForeignKey("missions.id"), nullable=False, index=True)
     workflow_run_id = Column(String(50), nullable=True)   # WorkflowRun usa String hex
+    # G1: request-level idempotency for mission start (unique when provided)
+    idempotency_key = Column(String(160), nullable=True, unique=True, index=True)
 
     status = Column(String(20), default="pending")        # pending|running|waiting_approval|completed|failed|cancelled
     logs = Column(JSON, default=list)                     # [{ts, level, message}]
@@ -132,6 +134,7 @@ class MissionRun(Base):
             "cost_usd": self.cost_usd or {},
             "external_costs": self.external_costs or [],
             "error": self.error,
+            "idempotency_key": self.idempotency_key,
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
         }
