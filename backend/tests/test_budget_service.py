@@ -48,7 +48,7 @@ def test_commit_reconciles_estimate_vs_actual(db):
     mission = make_mission(db, 10.0)
     reservation = budget_service.authorize(db, mission.id, 3.0)
     result = budget_service.commit(db, reservation["id"], 4.0)
-    assert result["status"] == "committed"
+    assert result["status"] == "settled"
     assert result["actual_usd"] == 4.0
     assert result["over_estimate"] is True
     snap = budget_service.snapshot(db, mission.id)

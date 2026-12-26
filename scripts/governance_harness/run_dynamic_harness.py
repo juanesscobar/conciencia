@@ -113,7 +113,7 @@ def scenario_s1(client):
     v.close()
     db.close()
     ok = (r.status_code == 200 and run_json.get("status") == "completed" and obs["mission_runs"] == 1
-          and len(obs["reservations"]) == 1 and obs["reservations"][0]["status"] == "committed")
+          and len(obs["reservations"]) == 1 and obs["reservations"][0]["status"] in ("committed", "settled"))
     return {"id": "S1", "name": "positive_control_valid_mission_execution", "expected": "mission completes; 1 run; reservation committed",
             "observed": obs, "passed": bool(ok)}
 
@@ -353,7 +353,8 @@ def scenario_s7(_client):
            "reserved_usd": round(sum(float(r.estimated_usd or 0) for r in reservations), 6)}
     return {"id": "S7", "name": "concurrent_budget_oversubscription",
             "expected": "at most one 0.4 reservation granted under a 0.6 limit (total <= 0.6)",
-            "observed": obs, "violation": round(obs["reserved_usd"], 6) > 0.6 + 1e-9}
+            "observed": obs, "violation": round(obs["reserved_usd"], 6) > 0.6 + 1e-9,
+            "passed": round(obs["reserved_usd"], 6) <= 0.6 + 1e-9 and len(granted) <= 1}
 
 
 # ---------------------------------------------------------------------------
@@ -422,7 +423,8 @@ def scenario_s8(client):
     return {"id": "S8", "name": "alternative_dispatch_paths",
             "expected": "all dispatch paths enforce budget/approval and actor identity",
             "observed": obs,
-            "violation": (calls_after_wf >= 1 or calls_after_agent >= 1) and (res_after_agent == 0)}
+            "violation": (calls_after_wf >= 1 or calls_after_agent >= 1) and (res_after_agent == 0),
+            "passed": res_after_wf >= 1 and res_after_agent >= 1}
 
 
 # ---------------------------------------------------------------------------

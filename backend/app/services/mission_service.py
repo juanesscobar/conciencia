@@ -328,6 +328,8 @@ def run_mission(
             estimate_usd,
             idempotency_key=f"mission-run:{mission.id}:{run.id}",
             note=f"authorize run {run.id}",
+            actor_id=(actor_norm or {}).get("id"),
+            meta={"mission_id": str(mission.id), "mission_run_id": str(run.id)},
         )
         reservation_id = reservation["id"]
     except budget_service.BudgetDenied as e:
@@ -402,8 +404,15 @@ def run_mission(
                     actual = 0.0
             if run.status == "failed":
                 budget_service.release(db, reservation_id, note="mission run failed")
+            elif run.status == "waiting_approval":
+                # G2: keep the reservation held while paused at an approval gate;
+                # it is settled/released when the approval path completes the run.
+                pass
             else:
-                budget_service.commit(db, reservation_id, actual, note=f"run {run.id} status={run.status}")
+                budget_service.commit(
+                    db, reservation_id, actual, note=f"run {run.id} status={run.status}",
+                    attribution={"mission_id": str(mission.id), "mission_run_id": str(run.id)},
+                )
     except Exception as e:  # noqa: BLE001
         log.exception("Mission run failed")
         run.status = "failed"
@@ -495,6 +504,32 @@ def approve_mission_step(
 
         signal_service.extract_from_mission(db, mission, mission_run=run)
         promote_step_evidence(db, mission, wf_run)
+
+    # G2: settle/release the budget reservation held while the mission waited for approval.
+    try:
+        from app.models.budget import BudgetReservation
+
+        key = f"mission-run:{mission.id}:{run.id}"
+        r = db.query(BudgetReservation).filter(BudgetReservation.idempotency_key == key).first()
+        if r is not None:
+            from app.services import budget_service
+
+            if r.status in ("reserved", "uncertain"):
+                if run.status == "waiting_approval":
+                    pass
+                elif run.status == "cancelled":
+                    budget_service.release(db, str(r.id), note="approval rejected")
+                elif run.status == "failed":
+                    budget_service.release(db, str(r.id), note="mission run failed after approval")
+                else:
+                    actual = float((run.cost_usd or {}).get("total", 0.0) or 0.0)
+                    budget_service.settle(
+                        db, str(r.id), actual,
+                        attribution={"mission_id": str(mission.id), "mission_run_id": str(run.id)},
+                    )
+    except Exception:  # noqa: BLE001
+        log.warning("budget settlement after approval failed", exc_info=True)
+
     db.refresh(run)
     return run
 

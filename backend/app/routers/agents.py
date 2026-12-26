@@ -1,10 +1,11 @@
-﻿from fastapi import APIRouter, Depends, HTTPException
+﻿from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.database import get_db
 from app.models.agent import Agent
 from app.models.task import Task
 from app.models.execution import AgentExecution, ExecutionStatus
+from app.models.user import User
 from app.services.auth import get_current_user
 from uuid import UUID
 from pydantic import BaseModel
@@ -206,7 +207,13 @@ def get_agent_activity(agent_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.post("/{agent_id}/run", response_model=RunResponse)
-def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
+def run_agent(
+    agent_id: UUID,
+    req: RunRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Ejecuta el agente a través de su ADAPTER de runtime (generic|openclaw|...).
 
     El harness es token-efficient: recorta system prompt/contexto/tarea a presupuestos
@@ -270,6 +277,24 @@ def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
         config=agent.config or {},
     )
 
+    # G2: unified governed dispatch — a reservation is required before execution.
+    from app.services import budget_service
+
+    estimate = float(getattr(agent, "cost_per_execution", 0) or 0)
+    try:
+        reservation = budget_service.authorize_dispatch(
+            db,
+            estimate_usd=estimate,
+            operation="agent_run",
+            scope_key=f"agent:{agent.id}",
+            actor_id=str(current_user.id),
+            idempotency_key=idempotency_key,
+            meta={"agent_id": str(agent.id), "provider": provider_name,
+                  "model": model, "runtime": runtime_name},
+        )
+    except budget_service.BudgetDenied as e:
+        raise HTTPException(status_code=402, detail=f"budget_denied: {e}")
+
     # Registrar ejecución (task_id puede ser None)
     execution = AgentExecution(
         agent_id=agent.id,
@@ -316,6 +341,13 @@ def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
             audit(db, event_type="task_failed", actor=agent.name, actor_type="agent",
                   task_id=str(req.task_id) if req.task_id else None,
                   metadata={"agent": agent.name, "error": (result.error or "")[:200]})
+            try:
+                if budget_service.is_ambiguous_error(result.error or ""):
+                    budget_service.mark_uncertain(db, reservation["id"], reason=(result.error or "")[:200])
+                else:
+                    budget_service.release(db, reservation["id"], note=(result.error or "agent run failed")[:200])
+            except Exception:  # noqa: BLE001
+                pass
             return RunResponse(
                 execution_id=execution.id,
                 agent_id=agent.id,
@@ -336,6 +368,21 @@ def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
         agent.last_heartbeat = datetime.utcnow()
         agent.health_status = "online"
         db.commit()
+
+        actual = 0.0
+        try:
+            if result.usage:
+                actual = float((result.usage or {}).get("cost_estimate_usd") or 0.0)
+        except (TypeError, ValueError):
+            actual = 0.0
+        try:
+            budget_service.settle(
+                db, reservation["id"], actual,
+                attribution={"agent_id": str(agent.id), "provider": provider_name,
+                             "model": result.model or model, "runtime": runtime_name},
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
         from app.models.audit import audit
         audit(db, event_type="task_completed", actor=agent.name, actor_type="agent",
@@ -377,6 +424,13 @@ def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
         db.commit()
         agent.status = AgentStatus.ERROR
         db.commit()
+        try:
+            if budget_service.is_ambiguous_error(e):
+                budget_service.mark_uncertain(db, reservation["id"], reason=str(e)[:200])
+            else:
+                budget_service.release(db, reservation["id"], note=f"agent run exception: {str(e)[:180]}")
+        except Exception:  # noqa: BLE001
+            pass
         return RunResponse(
             execution_id=execution.id,
             agent_id=agent.id,

@@ -571,10 +571,11 @@ def approve_step(db: Session, run: WorkflowRun, step_index: int, approved: bool,
                 and r.get("status") in ("approved", "rejected")
                 and r.get("approval_idempotency_key") == idempotency_key
             ):
-                if (r.get("status") == "approved") == bool(approved):
+                same_actor = (r.get("approved_by") or {}).get("id") == actor_norm.get("id")
+                if same_actor and (r.get("status") == "approved") == bool(approved):
                     db.commit()
                     return locked
-                raise ValueError("Idempotency-Key reutilizada con una decisión distinta")
+                raise ValueError("Idempotency-Key reutilizada con distinto actor o decisión")
 
     if locked.status != "paused":
         raise ValueError(f"el run {locked.id} no está esperando aprobación (status={locked.status})")

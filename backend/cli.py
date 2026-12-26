@@ -3049,6 +3049,7 @@ def agent_run(
     agent_id: str = typer.Argument(..., help="ID o rol del agente (dev, ops, research…)"),
     task: str = typer.Argument(..., help="Tarea a ejecutar"),
     runtime: Optional[str] = typer.Option(None, "--runtime", help="Override de runtime (codex, openclaw…)"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key de la reserva de presupuesto"),
     json_out: bool = typer.Option(False, "--json"),
 ):
     """Ejecuta el agente con una tarea (adapter de su runtime)."""
@@ -3095,28 +3096,62 @@ def agent_run(
             config=agent.config or {},
         )
 
+        # G2: unified governed dispatch — reserve budget before execution.
+        from app.services import budget_service
+        estimate = float(getattr(agent, "cost_per_execution", 0) or 0)
+        try:
+            reservation = budget_service.authorize_dispatch(
+                db, estimate_usd=estimate, operation="agent_run",
+                scope_key=f"agent:{agent.id}", idempotency_key=idempotency_key,
+                meta={"agent_id": str(agent.id), "runtime": runtime_name, "provider": provider_name},
+            )
+        except budget_service.BudgetDenied as e:
+            console.print(f"Error: budget_denied: {e}", style="red")
+            raise typer.Exit(1)
+
         execution = AgentExecution(agent_id=agent.id, status=ExecutionStatus.RUNNING, started_at=_dt.utcnow())
         db.add(execution)
         db.commit()
         db.refresh(execution)
 
-        if runtime_name == "generic" or runtime_name == getattr(agent, "runtime", None):
-            adapter = get_adapter(runtime_name)
-            if not adapter:
-                console.print(f"Runtime '{runtime_name}' sin adapter", style="red")
-                raise typer.Exit(1)
-            result = adapter.dispatch_task(identity, task, None)
-        else:
-            from app.core.agent_runtime import run_in_runtime
-            from app.adapters.base import DispatchResult
-            cli = run_in_runtime(db, runtime_name, task, None)
-            result = DispatchResult(ok=cli.ok, status=cli.status, output=cli.output, error=cli.error, runtime=cli.runtime)
+        try:
+            if runtime_name == "generic" or runtime_name == getattr(agent, "runtime", None):
+                adapter = get_adapter(runtime_name)
+                if not adapter:
+                    console.print(f"Runtime '{runtime_name}' sin adapter", style="red")
+                    budget_service.release(db, reservation["id"], note="runtime adapter missing")
+                    raise typer.Exit(1)
+                result = adapter.dispatch_task(identity, task, None)
+            else:
+                from app.core.agent_runtime import run_in_runtime
+                from app.adapters.base import DispatchResult
+                cli = run_in_runtime(db, runtime_name, task, None)
+                result = DispatchResult(ok=cli.ok, status=cli.status, output=cli.output, error=cli.error, runtime=cli.runtime)
+        except typer.Exit:
+            raise
+        except Exception as e:
+            try:
+                if budget_service.is_ambiguous_error(e):
+                    budget_service.mark_uncertain(db, reservation["id"], reason=str(e)[:200])
+                else:
+                    budget_service.release(db, reservation["id"], note=f"agent run exception: {str(e)[:180]}")
+            except Exception:  # noqa: BLE001
+                pass
+            console.print(f"❌ {agent.name} error: {e}", style="red")
+            raise typer.Exit(1)
 
         if not result.ok or result.status == "failed":
             execution.status = ExecutionStatus.FAILED
             execution.error_message = result.error
             execution.completed_at = _dt.utcnow()
             db.commit()
+            try:
+                if budget_service.is_ambiguous_error(result.error or ""):
+                    budget_service.mark_uncertain(db, reservation["id"], reason=(result.error or "")[:200])
+                else:
+                    budget_service.release(db, reservation["id"], note=(result.error or "agent run failed")[:200])
+            except Exception:  # noqa: BLE001
+                pass
             console.print(f"❌ {agent.name} falló: {result.error}", style="red")
             raise typer.Exit(1)
 
@@ -3124,6 +3159,18 @@ def agent_run(
         execution.output = result.output
         execution.completed_at = _dt.utcnow()
         db.commit()
+
+        actual = 0.0
+        try:
+            if getattr(result, "usage", None):
+                actual = float((result.usage or {}).get("cost_estimate_usd") or 0.0)
+        except (TypeError, ValueError):
+            actual = 0.0
+        try:
+            budget_service.settle(db, reservation["id"], actual,
+                                  attribution={"agent_id": str(agent.id), "runtime": runtime_name})
+        except Exception:  # noqa: BLE001
+            pass
 
         if json_out:
             _json({"agent": agent.name, "status": "completed", "output": result.output, "execution_id": str(execution.id)})
@@ -3228,17 +3275,50 @@ def workflow_inspect(workflow_id: str = typer.Argument(...)):
 
 @workflow_app.command("run")
 @app.command("workflow-run", hidden=True)
-def workflow_run_cmd(workflow_id: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+def workflow_run_cmd(
+    workflow_id: str = typer.Argument(...),
+    json_out: bool = typer.Option(False, "--json"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key de la reserva de presupuesto"),
+):
     """Ejecuta un workflow directamente (workflow_engine)."""
     db = _make_session()
     try:
         from app.models.workflow import Workflow
-        from app.services import workflow_engine
+        from app.services import budget_service, workflow_engine
         wf = db.query(Workflow).filter(Workflow.id == workflow_id).first()
         if not wf:
             console.print(f"Workflow no encontrado: {workflow_id}", style="red")
             raise typer.Exit(1)
-        run = workflow_engine.execute_workflow(db, wf.id)
+        # G2: unified governed dispatch — reserve budget before execution.
+        try:
+            reservation = budget_service.authorize_dispatch(
+                db, estimate_usd=budget_service.estimate_workflow_usd(wf),
+                operation="workflow_run", scope_key=f"workflow:{wf.id}",
+                idempotency_key=idempotency_key, meta={"workflow_id": wf.id},
+            )
+        except budget_service.BudgetDenied as e:
+            console.print(f"Error: budget_denied: {e}", style="red")
+            raise typer.Exit(1)
+        try:
+            run = workflow_engine.execute_workflow(db, wf.id)
+        except Exception as e:  # noqa: BLE001
+            try:
+                if budget_service.is_ambiguous_error(e):
+                    budget_service.mark_uncertain(db, reservation["id"], reason=str(e)[:200])
+                else:
+                    budget_service.release(db, reservation["id"], note="workflow run failed")
+            except Exception:  # noqa: BLE001
+                pass
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        actual = round(sum(float(s.get("cost") or 0) for s in (run.step_results or [])), 6)
+        try:
+            budget_service.settle(
+                db, reservation["id"], actual,
+                attribution={"workflow_id": wf.id, "workflow_run_id": run.id},
+            )
+        except Exception:  # noqa: BLE001
+            pass
         if json_out:
             _json(run.to_dict())
             return

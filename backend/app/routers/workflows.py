@@ -108,7 +108,13 @@ def list_runs(wf_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/{wf_id}/run", response_model=RunResponse)
-def run_wf(wf_id: str, db: Session = Depends(get_db)):
+def run_wf(
+    wf_id: str,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services import budget_service
     from app.services.workflow_engine import execute_workflow
 
     wf = db.query(Workflow).filter(Workflow.id == wf_id).first()
@@ -116,10 +122,40 @@ def run_wf(wf_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Workflow not found")
     if wf.status in ("running", "paused"):
         raise HTTPException(status_code=409, detail="Workflow ya está corriendo o pausado con aprobación pendiente")
+
+    # G2: unified governed dispatch — a reservation is required before execution.
+    try:
+        reservation = budget_service.authorize_dispatch(
+            db,
+            estimate_usd=budget_service.estimate_workflow_usd(wf),
+            operation="workflow_run",
+            scope_key=f"workflow:{wf.id}",
+            actor_id=str(current_user.id),
+            idempotency_key=idempotency_key,
+            meta={"workflow_id": wf.id},
+        )
+    except budget_service.BudgetDenied as e:
+        raise HTTPException(status_code=402, detail=f"budget_denied: {e}")
     try:
         run = execute_workflow(db, wf.id)
     except Exception as e:  # noqa: BLE001
+        try:
+            if budget_service.is_ambiguous_error(e):
+                budget_service.mark_uncertain(db, reservation["id"], reason=str(e)[:200])
+            else:
+                budget_service.release(db, reservation["id"], note="workflow run failed before execution")
+        except Exception:  # noqa: BLE001
+            pass
         raise HTTPException(status_code=500, detail=str(e)[:300])
+
+    actual = round(sum(float(step.get("cost") or 0.0) for step in (run.step_results or [])), 6)
+    try:
+        budget_service.settle(
+            db, reservation["id"], actual,
+            attribution={"workflow_id": wf.id, "workflow_run_id": run.id},
+        )
+    except Exception:  # noqa: BLE001
+        pass
     return RunResponse(**run.to_dict())
 
 
