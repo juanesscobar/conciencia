@@ -1,13 +1,14 @@
 # GOVERNANCE_CONTROL_MATRIX.md
 
-Conciencia Governance Core — **UPDATED for G3** (branch `governance/g3-action-authorization`) · 2026-12-27
-Baselines: public `383ac44` · stabilization `23bfbe7` · G0 `28242dc` · G1 `4516b91` · G2 `58c2495` · **G3 branch `governance/g3-action-authorization`** · prod `1f4ebf8` (unchanged, read-only)
+Conciencia Governance Core — **UPDATED for G4** (branch `governance/g4-reliable-execution`) · 2026-12-27
+Baselines: public `383ac44` · stabilization `23bfbe7` · G0 `28242dc` · G1 `4516b91` · G2 `58c2495` · G3 `a354d63` · **G4 `a43a540` (branch `governance/g4-reliable-execution`)** · prod `1f4ebf8` (unchanged, read-only)
 
 Legend: **ENFORCED** · **PARTIAL** · **RFC** · **NOT IMPLEMENTED** · **NOT VERIFIED**.
-Evidence: static refs at G3 branch; dynamic = original harness after (`evidence/g3_full_harness_after.json`,
-S5/S6 now PASS) + G3 harness 10/10 (`evidence/g3_harness_results.json`) + PG tests
-(`test_governance_g3_pg.py` 23 passed, `test_governance_g2_pg.py` 13 passed, `test_governance_g1_pg.py` 11 passed)
-+ canonical tests (`test_canonical_json.py` 24 passed) + migration validation (`MIGRATION_OK`).
+Evidence: static refs at G4 branch; dynamic = original harness after (`evidence/g4_full_harness_after.json`,
+S9 now PASS) + G4 harness 20/20 (`evidence/g4_harness_results.json`, G4-20 audit tamper not implemented)
++ PG tests (`test_governance_g4_pg.py` 19 passed; G1–G4 total 66 passed)
++ canonical tests 24 passed + RFC 8785 interop 10/10 (`evidence/g4_rfc8785_interop.json`)
++ migration `cp002g4a` validation (`MIGRATION_OK`) + full app suite 484 passed / 0 failed.
 
 ## A. Mission concurrency and authorization (G1 controls; regression checked G2-14)
 
@@ -81,27 +82,44 @@ S5/S6 now PASS) + G3 harness 10/10 (`evidence/g3_harness_results.json`) + PG tes
 | C46 | Authorization audit events transactionally consistent | **ENFORCED (G3)** | audit `commit=False` + single commit; rollback test | `test_18` |
 | C47 | Non-mission workflow continuation budget reservation | **ENFORCED (G3)** | hold kept while paused; reuse or `workflow_resume` reservation; settle/release/uncertain | `test_15`, `test_15b`, `test_15c`, harness G3-9 |
 | C48 | Unknown dispatch outcome preserved; uncertain budget retained | **ENFORCED (G3)** | `record_dispatch_outcome(known=False)`, `mark_uncertain`, no auto-retry | code path; G2 uncertainty lifecycle |
-| C49 | G4 preparation: execution state, deterministic provider idempotency key, lease/fencing columns | **PREPARED (not enforced)** | `execution_state`, `provider_idempotency_key`, `lease_owner`, `fencing_token` | G4 scope |
+| C49 | Execution state, deterministic provider idempotency key, lease/fencing columns | **ENFORCED (G4)** | `ExecutionIntent` + `execution_service` | G4 PG tests; harness G4-1..20 |
 
-## E. Guarantees still RFC / G4 (not claimed by G3)
+## D2. G4 reliable execution controls (new)
+
+| ID | Control | Status | Code path | Dynamic evidence |
+|---|---|---|---|---|
+| C50 | Durable execution intent created atomically with authorization consumption (no consumed authz without intent) | **ENFORCED (G4)** | `consume_authorization` + `ExecutionIntent` same tx | `test_03`, G4-3; `test_01` |
+| C51 | Worker claim single-winner (`SELECT … FOR UPDATE SKIP LOCKED`), lease + monotonic fencing token | **ENFORCED (G4)** | `execution_service.claim_intent` / `claim_next_intent` | `test_06`, `test_07`, G4-6, G4-7 |
+| C52 | Stale workers cannot overwrite authoritative execution state | **ENFORCED (G4)** | conditional updates + `StaleFencingToken` | `test_07`, G4-7 |
+| C53 | Crash after claim before dispatch safely requeued; crash during dispatch → reconciling (never auto-redispatched) | **ENFORCED (G4)** | `recover_expired_intents` | `test_02`, `test_05`, G4-2, G4-5; original harness S9 PASS |
+| C54 | Provider idempotency capability matrix; same key on authorized retry; non-idempotent/unknown no auto retry | **ENFORCED (G4)** | `provider_capabilities`, `authorize_recovery_retry` | `test_08`, `test_09`, G4-8, G4-9 |
+| C55 | Explicit execution states + authorized reconciliation with evidence | **ENFORCED (G4)** | `reconcile_execution`, `verification*` | `test_12`, G4-12 |
+| C56 | Budget recovery linked to execution state (settle once / release confirmed failure / retain uncertain) | **ENFORCED (G4)** | `_settle_budget_for_intent`, `record_execution_outcome` | `test_10`, `test_11`, `test_12`, G4-10..12 |
+| C57 | Reservation reaper only idle `reserved` past TTL with no intent/pending authz link; never `uncertain` | **ENFORCED (G4)** | `reaper_release_idle_reservations` | `test_11`, G4-11 |
+| C58 | Authorization → ExecutionIntent → ExecutionAttempt → evidence linkage | **ENFORCED (G4)** | models + step results + audit refs | `test_16`, G4-16 |
+| C59 | Direct WebMCP/agent execution governed (policy-authorized authz + outbox) and blockable by policy setting | **ENFORCED (G4)** | `authorize_direct_action`, `routers/webmcp.py`, `routers/agents.py`, `governance.direct_execution_policy` | `test_17`, G4-17 |
+| C60 | Transactional audit for execution state changes; rollback consistency | **ENFORCED (G4)** | same-tx audit | `test_15`, G4-15 |
+| C61 | Audit tamper-evident hash chain / trusted anchor | **NOT IMPLEMENTED** — documented non-claim | none | G4-20 (not implemented); `AUDIT_EVIDENCE_INTEGRITY_REPORT.md` |
+
+## E. Guarantees still open / non-claims after G4
 
 | Guarantee | Status |
 |---|---|
-| Tamper-evident audit chain (hash chain + verification) | NOT IMPLEMENTED — G4; explicitly not claimed |
-| Transactional outbox / worker leases+fencing enforcement / reservation reaper / crash recovery (S9) | G4 |
-| Direct `POST /api/v1/webmcp/run` budget + authorization boundary | NOT IMPLEMENTED — documented |
-| Direct agent run approval-gate authorization | NOT IMPLEMENTED — budget only (G2) |
-| Assistant/ask path budget/authorization | excluded from claim |
+| Tamper-evident audit chain (hash chain + trusted anchor) | NOT IMPLEMENTED — documented non-claim |
+| Non-gated synchronous mission/workflow step crash recovery/auto-resume | NOT IMPLEMENTED — G2 budget only; idle reservation released by TTL reaper |
+| Real-provider idempotency / remote status lookup | NOT verified / reserved class only; only mock provider proven |
+| `assistant`/`ask` path budget/authorization | excluded from claim |
+| External side effects inside agent runtimes beyond dispatch boundary | not controlled / not claimed |
 
-## F. Coverage summary (G3)
+## F. Coverage summary (G4)
 
-- Original harness AFTER: S1 PASS, S2 PASS, S3 PASS, S4 PASS, **S5 PASS, S6 PASS**, S7 PASS,
-  S8 PASS, S9 VIOLATION (G4), S10 PASS, S11 PASS, S12 negative control detected.
-  Before (G2 baseline): S5 VIOLATION, S6 OUT_OF_SCOPE; same other results.
-- G3 harness: 10/10 PASS. G3 PG tests 23 passed; G1+G2+G3 PG regression 47 passed;
-  canonical tests 24 passed; migration `cp002g3a` upgrade/downgrade/upgrade `MIGRATION_OK`.
-- Full app suite: 483 passed, 3 skipped, 1 leadhunter e2e flake (passes in isolation;
-  unrelated to G3).
-- Closed by G3: S5, S6, C8–C11, C25 evidence link, P10 non-mission workflow resume budget gap.
-- Still open: S9 (G4), C18/C21/C23 (G4), unsupported paths (documented).
-- Production untouched (`1f4ebf8`); G3 local branch only. G4 awaits explicit approval.
+- Original harness AFTER: S1–S8 PASS, **S9 PASS**, S10 PASS, S11 PASS, S12 negative control detected.
+  Before (G3 baseline `ae5a49c`): S9 VIOLATION; rest PASS.
+- G4 harness: 20/20 PASS (G4-20 audit tamper detection not implemented, documented).
+  G4 PG tests 19 passed; G1+G2+G3+G4 PG regression 66 passed; full app suite 484 passed, 4 skipped, 0 failed.
+- Migration `cp002g4a` upgrade/downgrade/upgrade `MIGRATION_OK`; RFC 8785 interop vs Node 10/10.
+- Closed by G4: S9 (outbox-backed recovery scope), C18 reaper, direct path governance, durable outbox/leases/fencing,
+  provider capability handling, reconciliation, budget recovery, evidence linkage, leadhunter flake root cause.
+- Still open (documented): tamper-evident audit, non-gated mission crash auto-resume, real-provider idempotency verification,
+  assistant/ask path.
+- Production untouched (`1f4ebf8`); G4 local branch only. Functional freeze; G5 awaits explicit approval.

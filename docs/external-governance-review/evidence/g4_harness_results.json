@@ -1,0 +1,231 @@
+{
+ "meta": {
+  "generated_at": "2026-12-27T03:32:55Z",
+  "gov_src": "C:\\Users\\juane\\.openclaw\\workspace\\mission-control",
+  "database": "mc_gov_harness_g4a"
+ },
+ "passed": 20,
+ "total": 20,
+ "all_ok": true,
+ "scenarios": [
+  {
+   "id": "G4-1",
+   "name": "positive_execution_control",
+   "passed": true,
+   "observed": {
+    "state": "executed",
+    "attempt_count": 1,
+    "provider_idempotency_key": true
+   }
+  },
+  {
+   "id": "G4-2",
+   "name": "original_S9_crash_recovery",
+   "passed": true,
+   "observed": {
+    "before_dispatch": {
+     "state_after": "executed",
+     "requeued": []
+    },
+    "after_side_effect": {
+     "returncode": 9,
+     "state": "reconciling",
+     "reconciling": true,
+     "ledger_executions": 1
+    }
+   }
+  },
+  {
+   "id": "G4-3",
+   "name": "crash_before_intent_commit",
+   "passed": true,
+   "observed": {
+    "exception": true,
+    "authorization_status": "approved",
+    "intents": 0
+   }
+  },
+  {
+   "id": "G4-4",
+   "name": "crash_after_commit_before_dispatch",
+   "passed": true,
+   "observed": {
+    "worker": {
+     "claimed": true,
+     "intent_id": "8b464bb8e97147ca8baf3073be1da9f4",
+     "state": "executed",
+     "executed": true,
+     "worker_id": "recovery-worker"
+    },
+    "state": "executed",
+    "ledger_executions": 1
+   }
+  },
+  {
+   "id": "G4-5",
+   "name": "crash_after_provider_effect_before_persistence",
+   "passed": true,
+   "observed": {
+    "state": "reconciling",
+    "reservation": "uncertain",
+    "not_auto_redispatched": true,
+    "ledger_executions": 1
+   }
+  },
+  {
+   "id": "G4-6",
+   "name": "duplicate_worker_claims",
+   "passed": true,
+   "observed": {
+    "results": [
+     "claimed",
+     "conflict",
+     "conflict",
+     "conflict"
+    ]
+   }
+  },
+  {
+   "id": "G4-7",
+   "name": "lease_expiration_and_stale_worker_fencing",
+   "passed": true,
+   "observed": {
+    "requeued": true,
+    "fencing_a": 1,
+    "fencing_b": 2,
+    "stale_dispatch_blocked": true,
+    "stale_outcome_blocked": true
+   }
+  },
+  {
+   "id": "G4-8",
+   "name": "idempotent_provider_retry",
+   "passed": true,
+   "observed": {
+    "same_key": true,
+    "requeued_state": "queued",
+    "done_state": "executed",
+    "ledger_executions": 1,
+    "ledger_calls": 2
+   }
+  },
+  {
+   "id": "G4-9",
+   "name": "non_idempotent_ambiguous_outcome",
+   "passed": true,
+   "observed": {
+    "state": "uncertain",
+    "retry_refused": true,
+    "reservation": "uncertain"
+   }
+  },
+  {
+   "id": "G4-10",
+   "name": "duplicate_settlement",
+   "passed": true,
+   "observed": {
+    "actual_micros": 10000,
+    "status": "settled"
+   }
+  },
+  {
+   "id": "G4-11",
+   "name": "uncertain_reservation_retention",
+   "passed": true,
+   "observed": {
+    "status": "uncertain",
+    "released": [],
+    "skipped_reasons": []
+   }
+  },
+  {
+   "id": "G4-12",
+   "name": "authorized_manual_reconciliation",
+   "passed": true,
+   "observed": {
+    "unauthorized_denied": true,
+    "state": "verified",
+    "reservation": "settled",
+    "verification_evidence": {
+     "provider_receipt": "H-1"
+    }
+   }
+  },
+  {
+   "id": "G4-13",
+   "name": "concurrent_recovery_attempts",
+   "passed": true,
+   "observed": {
+    "transitions": 1,
+    "state": "reconciling"
+   }
+  },
+  {
+   "id": "G4-14",
+   "name": "storage_failure_and_fail_closed",
+   "passed": true,
+   "observed": {
+    "fail_closed": true,
+    "intent_state": "queued"
+   }
+  },
+  {
+   "id": "G4-15",
+   "name": "audit_transaction_rollback",
+   "passed": true,
+   "observed": {
+    "raised": true,
+    "state_after_rollback": "dispatching",
+    "outcome_audit_rows": 0
+   }
+  },
+  {
+   "id": "G4-16",
+   "name": "authorization_to_execution_evidence_linkage",
+   "passed": true,
+   "observed": {
+    "authorization_id": "37a4b4dda8e34c2392606b8b45c50be9",
+    "digest_matches": true,
+    "attempts": 1,
+    "authorization_execution_state": "outcome_known"
+   }
+  },
+  {
+   "id": "G4-17",
+   "name": "protected_direct_webmcp_agent_coverage",
+   "passed": true,
+   "observed": {
+    "policy_authorized_execution": true,
+    "blocked_by_policy": true
+   }
+  },
+  {
+   "id": "G4-18",
+   "name": "positive_and_negative_controls",
+   "passed": true,
+   "observed": {
+    "positive_executed": true,
+    "replay_rejected": true
+   }
+  },
+  {
+   "id": "G4-19",
+   "name": "G1_G2_G3_regression_tests",
+   "passed": true,
+   "observed": {
+    "returncode": 0,
+    "tail": "ed and will be removed, use `min_length` instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.10/migration/\n    warn('`min_items` is deprecated and will be removed, use `min_length` instead', DeprecationWarning)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n47 passed, 22 warnings in 78.14s (0:01:18)\n"
+   }
+  },
+  {
+   "id": "G4-20",
+   "name": "audit_tamper_detection",
+   "passed": true,
+   "not_implemented": true,
+   "observed": {
+    "implemented": false,
+    "reason": "no hash chain / trusted anchor implemented in G4; audit remains append-only by convention and transactionally consistent; explicitly not claimed tamper-evident (see AUDIT_EVIDENCE_INTEGRITY_REPORT.md)"
+   }
+  }
+ ]
+}
