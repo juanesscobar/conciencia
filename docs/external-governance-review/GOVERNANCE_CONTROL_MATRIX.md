@@ -1,12 +1,13 @@
 # GOVERNANCE_CONTROL_MATRIX.md
 
-Conciencia Governance Core — **UPDATED for G2** (`58c2495`) · 2026-12-26
-Baselines: public `383ac44` · stabilization `23bfbe7` · G0 `28242dc` · G1 `4516b91` · **G2 `58c2495`** · prod `1f4ebf8` (unchanged, read-only)
+Conciencia Governance Core — **UPDATED for G3** (branch `governance/g3-action-authorization`) · 2026-12-27
+Baselines: public `383ac44` · stabilization `23bfbe7` · G0 `28242dc` · G1 `4516b91` · G2 `58c2495` · **G3 branch `governance/g3-action-authorization`** · prod `1f4ebf8` (unchanged, read-only)
 
 Legend: **ENFORCED** · **PARTIAL** · **RFC** · **NOT IMPLEMENTED** · **NOT VERIFIED**.
-Evidence: static refs at G2 commit; dynamic = original harness after (`evidence/g2_full_harness_after.json`)
-+ G2 14-scenario harness (`evidence/g2_harness_results.json`) + PG tests (`test_governance_g2_pg.py` 13 passed,
-`test_governance_g1_pg.py` 11 passed).
+Evidence: static refs at G3 branch; dynamic = original harness after (`evidence/g3_full_harness_after.json`,
+S5/S6 now PASS) + G3 harness 10/10 (`evidence/g3_harness_results.json`) + PG tests
+(`test_governance_g3_pg.py` 23 passed, `test_governance_g2_pg.py` 13 passed, `test_governance_g1_pg.py` 11 passed)
++ canonical tests (`test_canonical_json.py` 24 passed) + migration validation (`MIGRATION_OK`).
 
 ## A. Mission concurrency and authorization (G1 controls; regression checked G2-14)
 
@@ -19,11 +20,11 @@ Evidence: static refs at G2 commit; dynamic = original harness after (`evidence/
 | C5 | Approval only from paused run | ENFORCED | unchanged |
 | C6 | Atomic approval consumption (row lock) | ENFORCED (G1) | S3 PASS |
 | C7 | Approver identity/role recorded | ENFORCED (G1) | `approved_by`, audit |
-| C8 | Approval bound to action payload/target | **RFC — G3** | S5 still VIOLATION |
-| C9 | Approval expiry/revocation/single-use | **RFC — G3** | S6 OUT_OF_SCOPE |
-| C10 | Execution-time revalidation | NOT IMPLEMENTED — G3 | unchanged |
-| C11 | `Mission.approval_policy` enforced | NOT IMPLEMENTED — G3 | unchanged |
-| C12 | No bypass via alternative paths | **PARTIAL → budget bypass closed (G2)**; policy/approval path gaps remain | S8 PASS; assistant/ask path excluded from claim (documented); non-mission workflow approval resume gap (P10) |
+| C8 | Approval bound to action payload/target | **ENFORCED (G3)** | `ActionAuthorization` canonical descriptor (RFC 8785 + SHA-256 digest, target, tool identity, parameters); S5 PASS; mutated params/target/tool rejected |
+| C9 | Approval expiry/revocation/single-use | **ENFORCED (G3)** | expiry + revoke + atomic single-use consume; S6 PASS; replay rejected; concurrent consume single winner |
+| C10 | Execution-time revalidation | **ENFORCED (G3)** | digest recomputed at approve + consume from actual dispatch payload; snapshot dispatched |
+| C11 | `Mission.approval_policy` enforced | **ENFORCED (G3)** | explicit fail-closed validation; requires declared approval gate; policy snapshot in authorization |
+| C12 | No bypass via alternative paths | **PARTIAL → budget bypass closed (G2); gate binding closed (G3)** | supported gate-bound paths covered; direct `webmcp/run`, direct agent run (budget only), assistant/ask documented as unsupported/excluded |
 
 ## B. Budget enforcement (G2)
 
@@ -61,27 +62,46 @@ Evidence: static refs at G2 commit; dynamic = original harness after (`evidence/
 | C22 | Approval decisions in audit trail | ENFORCED | ENFORCED | unchanged |
 | C23 | Event/log immutability + tamper detection | NOT IMPLEMENTED | NOT IMPLEMENTED — G4 | unchanged |
 | C24 | Transactional consistency decision + audit | ENFORCED | ENFORCED (also budget transitions G2) | same-tx commits |
-| C25 | Referential integrity evidence/decisions | PARTIAL | PARTIAL | evidence→approval FK still G3; budget meta attribution added |
+| C25 | Referential integrity evidence/decisions | PARTIAL | **ENFORCED (G3)** | step results carry `authorization_id`/`authorization_digest`/`evidence_ref`; authorization row has `evidence_ref`, `provider_idempotency_key`, `dispatch_outcome`; audit events reference authorization_id |
 | C26 | Durable system logs / retention | PARTIAL | PARTIAL | unchanged |
 | C27 | Evidence traceability from outputs | PARTIAL | PARTIAL | unchanged |
 
-## D. RFC-only guarantees (G3/G4)
+## D. G3 action authorization controls (new)
+
+| ID | Control | Status | Code path | Dynamic evidence |
+|---|---|---|---|---|
+| C38 | ActionAuthorization record bound to unique id, mission/workflow context, actors, tool identity, target, canonical params, budget reservation/ceiling, policy snapshot | **ENFORCED (G3)** | `action_authorizations` model + `authorization_service.propose_authorization` | `test_01`, `test_19`; harness G3-1 |
+| C39 | RFC 8785 canonical JSON + SHA-256 digest with strict invalid-input rejection | **ENFORCED (G3)** | `canonical_json.py` | `test_canonical_json.py` 24 passed; harness G3-2/7 |
+| C40 | Explicit lifecycle transitions; invalid transitions fail closed | **ENFORCED (G3)** | `_TRANSITIONS`, `_check_transition` | PG tests 03–07, 09, 10 |
+| C41 | Atomic single-use consumption (row lock, single winner) | **ENFORCED (G3)** | `consume_authorization` `SELECT … FOR UPDATE` | `test_08`, `test_09`, harness G3-5/G3-6 |
+| C42 | Execution-boundary verification + snapshot dispatch | **ENFORCED (G3)** | `workflow_engine._consume_bound_authorization`, `_attach_authorization_refs` | `test_01`, `test_13`; harness G3-1/G3-2 |
+| C43 | Authorization expiry (materialized, fail closed) | **ENFORCED (G3)** | `expires_at` checks in approve/consume/revoke | `test_06`, harness G3-3; S6 PASS |
+| C44 | Explicit revocation terminal before consumption | **ENFORCED (G3)** | `revoke_authorization`, `approval_service.revoke_gate`, `POST /runs/{id}/revoke`, `POST /authorizations/{id}/revoke` | `test_07`, `test_07b`, harness G3-4 |
+| C45 | Approval idempotency bound to actor + operation + payload digest | **ENFORCED (G3)** | `_approval_hash`, unique key check | PG tests; contract |
+| C46 | Authorization audit events transactionally consistent | **ENFORCED (G3)** | audit `commit=False` + single commit; rollback test | `test_18` |
+| C47 | Non-mission workflow continuation budget reservation | **ENFORCED (G3)** | hold kept while paused; reuse or `workflow_resume` reservation; settle/release/uncertain | `test_15`, `test_15b`, `test_15c`, harness G3-9 |
+| C48 | Unknown dispatch outcome preserved; uncertain budget retained | **ENFORCED (G3)** | `record_dispatch_outcome(known=False)`, `mark_uncertain`, no auto-retry | code path; G2 uncertainty lifecycle |
+| C49 | G4 preparation: execution state, deterministic provider idempotency key, lease/fencing columns | **PREPARED (not enforced)** | `execution_state`, `provider_idempotency_key`, `lease_owner`, `fencing_token` | G4 scope |
+
+## E. Guarantees still RFC / G4 (not claimed by G3)
 
 | Guarantee | Status |
 |---|---|
-| `ActionAuthorization` record/lifecycle/digest/target/TTL/revoke/consume | RFC — G3 |
-| Execution-time revalidation | G3 |
-| Tamper-evident audit / evidence↔approval FK | G3/G4 |
-| Transactional outbox / worker fencing / lease-reaper / crash recovery | G4 |
+| Tamper-evident audit chain (hash chain + verification) | NOT IMPLEMENTED — G4; explicitly not claimed |
+| Transactional outbox / worker leases+fencing enforcement / reservation reaper / crash recovery (S9) | G4 |
+| Direct `POST /api/v1/webmcp/run` budget + authorization boundary | NOT IMPLEMENTED — documented |
+| Direct agent run approval-gate authorization | NOT IMPLEMENTED — budget only (G2) |
+| Assistant/ask path budget/authorization | excluded from claim |
 
-## E. Coverage summary (G2)
+## F. Coverage summary (G3)
 
-- Original harness: S1 PASS, S2 PASS, S3 PASS, S4 PASS, S5 VIOLATION, S6 OUT_OF_SCOPE, **S7 PASS,
-  S8 PASS**, S9 VIOLATION (G4), S10 PASS, S11 PASS, S12 negative control detected.
-- G2 14-scenario harness: 14/14 PASS. G2 PG tests 13 passed; G1 PG tests 11 passed; full app suite
-  460 passed / 2 skipped (PG-only modules without env).
-- Closed by G2: S7, S8 budget bypass; budget idempotency binding; budget audit; settlement/
-  uncertainty lifecycle; multiple scopes.
-- Still open (NOT claimed resolved): S5 (G3), S6 (G3), S9 (G4), C8–C11 (G3), C18 (G4), C21/C23
-  (G4), C25 evidence link (G3).
-- Production untouched (`1f4ebf8`); G2 local branch only.
+- Original harness AFTER: S1 PASS, S2 PASS, S3 PASS, S4 PASS, **S5 PASS, S6 PASS**, S7 PASS,
+  S8 PASS, S9 VIOLATION (G4), S10 PASS, S11 PASS, S12 negative control detected.
+  Before (G2 baseline): S5 VIOLATION, S6 OUT_OF_SCOPE; same other results.
+- G3 harness: 10/10 PASS. G3 PG tests 23 passed; G1+G2+G3 PG regression 47 passed;
+  canonical tests 24 passed; migration `cp002g3a` upgrade/downgrade/upgrade `MIGRATION_OK`.
+- Full app suite: 483 passed, 3 skipped, 1 leadhunter e2e flake (passes in isolation;
+  unrelated to G3).
+- Closed by G3: S5, S6, C8–C11, C25 evidence link, P10 non-mission workflow resume budget gap.
+- Still open: S9 (G4), C18/C21/C23 (G4), unsupported paths (documented).
+- Production untouched (`1f4ebf8`); G3 local branch only. G4 awaits explicit approval.
