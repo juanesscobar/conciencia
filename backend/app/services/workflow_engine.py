@@ -41,7 +41,13 @@ def execute_workflow(db: Session, workflow_id: str, run_id: str | None = None,
                      team_id: str | None = None,
                      harness_id: str | None = None,
                      mission_ctx: Optional[dict] = None,
-                     agent_pool: Optional[List[str]] = None) -> WorkflowRun:
+                     agent_pool: Optional[List[str]] = None,
+                     actor=None,
+                     authorization_actor=None,
+                     budget_reservation_id: Optional[str] = None,
+                     mission_id=None,
+                     mission_run_id=None,
+                     approval_policy: Optional[dict] = None) -> WorkflowRun:
     """Ejecuta un workflow sincrónicamente (o continúa un run existente).
 
     team_id: contexto de team para resolver steps por capabilities dentro del
@@ -85,7 +91,7 @@ def execute_workflow(db: Session, workflow_id: str, run_id: str | None = None,
 
         # approval gate
         if step.get("approval"):
-            results.append({
+            gate_entry = {
                 "step_index": idx,
                 "step_name": step_name,
                 "status": "waiting_approval",
@@ -93,7 +99,31 @@ def execute_workflow(db: Session, workflow_id: str, run_id: str | None = None,
                 "error": None,
                 "cost": 0,
                 "approval_token": uuid.uuid4().hex[:16],
-            })
+            }
+            # G3: bind the approval gate to the canonical action of the following
+            # step (target, tool identity, canonical parameters -> RFC 8785 digest).
+            binding = _propose_gate_authorization(
+                db, wf=wf, run=run, gate_index=idx, steps=steps,
+                mission_id=mission_id, mission_run_id=mission_run_id,
+                actor=actor, budget_reservation_id=budget_reservation_id,
+                approval_policy=approval_policy,
+            )
+            if binding.get("error"):
+                gate_entry["status"] = "failed"
+                gate_entry["error"] = f"authorization_binding_failed: {binding['error']}"
+                results.append(gate_entry)
+                run.step_results = results
+                run.status = "failed"
+                run.error = gate_entry["error"]
+                wf.status = "failed"
+                wf.error = run.error
+                wf.completed_at = datetime.utcnow()
+                db.commit()
+                _log_event(run, wf, "step_failed", step=step_name, step_index=idx,
+                           error=run.error)
+                return run
+            gate_entry.update(binding)
+            results.append(gate_entry)
             run.step_results = results
             run.status = "paused"  # espera aprobación humana
             wf.status = "paused"
@@ -103,10 +133,33 @@ def execute_workflow(db: Session, workflow_id: str, run_id: str | None = None,
             log.info(f"workflow {wf.id} pausado en step {idx} ({step_name}) — aprobación requerida")
             return run
 
+        # G3: execution-boundary authorization for steps bound to an approved gate.
+        consumed_auth = None
+        bound_gate = _bound_gate_for_step(results, idx)
+        if bound_gate is not None:
+            snapshot, auth_error = _consume_bound_authorization(
+                db, wf, steps, idx, bound_gate, authorization_actor,
+            )
+            if auth_error:
+                run.status = "failed"
+                run.error = f"{step_name}: {auth_error}"
+                wf.status = "failed"
+                wf.error = run.error
+                wf.completed_at = datetime.utcnow()
+                db.commit()
+                _log_event(run, wf, "step_failed", step=step_name, step_index=idx,
+                           error=run.error)
+                _log_event(run, wf, "workflow_failed", step=step_name, error=run.error)
+                return run
+            consumed_auth = snapshot
+            # Dispatch the immutable validated snapshot, not live mutable state.
+            step = copy.deepcopy(snapshot["action_payload"]["parameters"])
+            step_name = step.get("name", step_name)
+
         # bloque paralelo (fan-out → fan-in)
         if step.get("parallel") and step.get("steps"):
             output, error, cost, children = _run_parallel_block(db, step, wf, team_id, harness, mission_ctx, agent_pool)
-            results.append({
+            entry = {
                 "step_index": idx,
                 "step_name": step_name,
                 "status": "completed" if not error else "failed",
@@ -115,9 +168,13 @@ def execute_workflow(db: Session, workflow_id: str, run_id: str | None = None,
                 "cost": cost,
                 "parallel": True,
                 "children": children,
-            })
+            }
+            _attach_authorization_refs(entry, consumed_auth)
+            results.append(entry)
             run.step_results = results
             run.current_step = idx + 1
+            if consumed_auth is not None:
+                _record_consumed_outcome(db, consumed_auth, error=error, cost=cost)
             if error:
                 run.status = "failed"
                 run.error = f"{step_name}: {error}"
@@ -147,9 +204,12 @@ def execute_workflow(db: Session, workflow_id: str, run_id: str | None = None,
             "cost": cost,
         }
         entry.update(meta)
+        _attach_authorization_refs(entry, consumed_auth)
         results.append(entry)
         run.step_results = results
         run.current_step = idx + 1
+        if consumed_auth is not None:
+            _record_consumed_outcome(db, consumed_auth, error=error, cost=cost)
         if error:
             run.status = "failed"
             run.error = f"{step_name}: {error}"
@@ -406,6 +466,315 @@ def _load_harness(db: Session, harness_id: Optional[str]):
         return None
 
 
+# ---------------------------------------------------------------------------
+# G3: action authorization binding (approval gate -> canonical action)
+# ---------------------------------------------------------------------------
+
+def _tool_identity_for_step(step: dict) -> str:
+    """Deterministic tool identity for a workflow step (bound in the digest)."""
+    if step.get("webmcp"):
+        return "webmcp:" + str((step.get("webmcp") or {}).get("url") or "")
+    if step.get("parallel") and step.get("steps"):
+        return "parallel_block"
+    if step.get("agent_id"):
+        return f"agent:{step.get('agent_id')}:runtime:{step.get('runtime') or 'auto'}"
+    return f"runtime:{step.get('runtime') or 'capability-matched'}"
+
+
+def _descriptor_for_step(wf: Workflow, step: dict, index: int) -> dict:
+    """Canonical action descriptor for a workflow step (RFC 8785 digestible)."""
+    from app.services import authorization_service
+
+    return authorization_service.build_action_descriptor(
+        action_type="webmcp_action" if step.get("webmcp") else "agent_step_dispatch",
+        tool_identity=_tool_identity_for_step(step),
+        target_resource=f"workflow:{wf.id}:step:{index}",
+        parameters=copy.deepcopy(step),
+        workflow_id=wf.id,
+        step_index=index,
+    )
+
+
+def _propose_gate_authorization(
+    db: Session,
+    *,
+    wf: Workflow,
+    run: WorkflowRun,
+    gate_index: int,
+    steps: List[dict],
+    mission_id=None,
+    mission_run_id=None,
+    actor=None,
+    budget_reservation_id: Optional[str] = None,
+    approval_policy: Optional[dict] = None,
+) -> dict:
+    """Create the ActionAuthorization bound to the step following the gate.
+
+    Fail-closed: any canonicalization / persistence error returns ``{"error": ...}``
+    and the caller fails the run instead of leaving an unbound gate.
+    """
+    from app.services import approval_service, authorization_service
+
+    bound_idx = gate_index + 1 if gate_index + 1 < len(steps) else None
+    if bound_idx is None:
+        return {}
+    try:
+        descriptor = _descriptor_for_step(wf, steps[bound_idx], bound_idx)
+        requester = approval_service.normalize_actor(actor) or {
+            "id": "system", "username": "system", "role": "system",
+        }
+        ceiling = steps[bound_idx].get("max_cost")
+        ceiling_usd = (
+            float(ceiling)
+            if isinstance(ceiling, (int, float)) and not isinstance(ceiling, bool)
+            else None
+        )
+        snapshot = dict(approval_policy or {})
+        snapshot.setdefault("source", "workflow_gate")
+        snapshot["gate_step_index"] = gate_index
+        snapshot["bound_step_index"] = bound_idx
+        authz = authorization_service.propose_authorization(
+            db,
+            action_payload=descriptor,
+            requesting_actor=requester,
+            mission_id=mission_id,
+            mission_run_id=mission_run_id,
+            workflow_id=wf.id,
+            workflow_run_id=run.id,
+            step_index=gate_index,
+            budget_reservation_id=budget_reservation_id,
+            spending_ceiling_usd=ceiling_usd,
+            policy_snapshot=snapshot,
+            correlation_id=f"wfr:{run.id}:gate:{gate_index}",
+        )
+        return {
+            "authorization_id": authz.id,
+            "authorization_digest": authz.payload_digest,
+            "authorization_expires_at": (
+                authz.expires_at.isoformat() + "Z" if authz.expires_at else None
+            ),
+            "bound_step_index": bound_idx,
+            "bound_target_resource": authz.target_resource,
+        }
+    except Exception as exc:  # noqa: BLE001 — fail closed, caller fails the run
+        return {"error": str(exc)[:300]}
+
+
+def _bound_gate_for_step(results: List[dict], idx: int) -> Optional[dict]:
+    """Return the approved gate entry bound to this step, if any."""
+    for r in results or []:
+        if r.get("bound_step_index") == idx and r.get("status") == "approved":
+            return r
+    return None
+
+
+def _consume_bound_authorization(
+    db: Session,
+    wf: Workflow,
+    steps: List[dict],
+    idx: int,
+    gate: dict,
+    authorization_actor=None,
+) -> Tuple[Optional[dict], Optional[str]]:
+    """Validate + atomically consume the authorization for the actual dispatch."""
+    from app.services import approval_service, authorization_service
+
+    auth_id = gate.get("authorization_id")
+    if not auth_id:
+        return None, "el step está ligado a un gate sin autorización registrada (fail closed)"
+    actor = authorization_actor or gate.get("approved_by")
+    if not actor:
+        return None, "gate aprobado sin actor aprobador registrado"
+    descriptor = _descriptor_for_step(wf, steps[idx], idx)
+    try:
+        snapshot = authorization_service.consume_authorization(
+            db,
+            auth_id,
+            actor=actor,
+            dispatch_payload=descriptor,
+            action_type=descriptor["action_type"],
+            tool_identity=descriptor["tool_identity"],
+            target_resource=descriptor["target_resource"],
+        )
+        authorization_service.record_dispatch_attempt(
+            db, auth_id, actor=approval_service.normalize_actor(actor),
+            evidence_ref=f"workflow_run:{snapshot.get('workflow_run_id')}:step:{idx}",
+        )
+        return snapshot, None
+    except authorization_service.AuthorizationError as exc:
+        return None, f"authorization_denied: {exc}"
+    except Exception as exc:  # noqa: BLE001 — storage errors fail closed
+        return None, f"authorization_unavailable: {exc}"
+
+
+def _attach_authorization_refs(entry: dict, consumed_auth: Optional[dict]) -> None:
+    """Persist explicit authorization-to-execution and evidence references."""
+    if not consumed_auth:
+        return
+    entry["authorization_id"] = consumed_auth.get("authorization_id")
+    entry["authorization_digest"] = consumed_auth.get("payload_digest")
+    entry["authorization_execution_state"] = "dispatched"
+    entry["evidence_ref"] = f"workflow_run:{consumed_auth.get('workflow_run_id')}:step:{entry.get('step_index')}"
+
+
+def _record_consumed_outcome(db: Session, consumed_auth: dict, *, error: Optional[str],
+                             cost: float) -> None:
+    """Record the dispatch outcome (unknown outcomes preserved as uncertain)."""
+    from app.services import authorization_service, budget_service
+
+    auth_id = consumed_auth.get("authorization_id")
+    if not auth_id:
+        return
+    ambiguous = bool(error and budget_service.is_ambiguous_error(error))
+    try:
+        authorization_service.record_dispatch_outcome(
+            db,
+            auth_id,
+            known=not ambiguous,
+            outcome={
+                "status": "completed" if not error else "failed",
+                "cost_usd": float(cost or 0.0),
+            },
+            error=error,
+        )
+        if ambiguous:
+            reservation_id = consumed_auth.get("budget_reservation_id")
+            if reservation_id:
+                try:
+                    budget_service.mark_uncertain(
+                        db, reservation_id, reason=(error or "ambiguous_provider_outcome")[:200],
+                    )
+                except Exception:  # noqa: BLE001
+                    log.warning("mark_uncertain after ambiguous dispatch failed", exc_info=True)
+    except Exception:  # noqa: BLE001 — outcome recording must not mask step outcome
+        log.warning("record_dispatch_outcome failed for %s", auth_id, exc_info=True)
+
+
+def _estimate_remaining_usd(wf: Workflow, from_index: int) -> float:
+    total = 0.0
+
+    def walk(steps):
+        nonlocal total
+        for st in steps or []:
+            if not isinstance(st, dict):
+                continue
+            mc = st.get("max_cost")
+            if isinstance(mc, (int, float)) and not isinstance(mc, bool):
+                total += float(mc)
+            if st.get("steps"):
+                walk(st.get("steps"))
+
+    walk((wf.definition or [])[from_index:])
+    return round(total, 6)
+
+
+def _ensure_continuation_reservation(
+    db: Session,
+    wf: Workflow,
+    run: WorkflowRun,
+    step_index: int,
+    target: dict,
+    actor_norm: dict,
+) -> Optional[str]:
+    """Non-mission workflow resumption: ensure an active budget reservation.
+
+    Reuses an active reservation already bound to the authorization or to this
+    workflow run; otherwise creates a continuation reservation estimated from
+    the remaining steps' max_cost (G2 authorize_dispatch, scope workflow:<id>).
+    Raises AuthorizationBudgetError on denial (fail closed, approval not granted).
+    """
+    from app.models.budget import BudgetReservation
+    from app.services import authorization_service, budget_service
+
+    auth_id = target.get("authorization_id")
+    if auth_id:
+        authz = authorization_service.get_authorization(db, auth_id)
+        if authz is not None and authz.budget_reservation_id:
+            try:
+                rid = uuid.UUID(str(authz.budget_reservation_id))
+            except (ValueError, TypeError, AttributeError):
+                rid = None
+            r = (
+                db.query(BudgetReservation)
+                .filter(BudgetReservation.id == rid)
+                .first()
+            ) if rid is not None else None
+            if r is not None and r.status in ("reserved", "uncertain"):
+                return str(r.id)
+
+    active = (
+        db.query(BudgetReservation)
+        .filter(
+            BudgetReservation.scope_key == f"workflow:{wf.id}",
+            BudgetReservation.status.in_(("reserved", "uncertain")),
+        )
+        .all()
+    )
+    for r in active:
+        meta = r.meta_data or {}
+        if (str(meta.get("workflow_run_id") or "") == str(run.id)
+                or r.idempotency_key in (
+                    f"workflow-run:{wf.id}:{run.id}",
+                    f"workflow-resume:{run.id}:{step_index}",
+                )):
+            return str(r.id)
+
+    estimate = _estimate_remaining_usd(wf, step_index + 1)
+    try:
+        res = budget_service.authorize_dispatch(
+            db,
+            estimate_usd=estimate,
+            operation="workflow_resume",
+            scope_key=f"workflow:{wf.id}",
+            actor_id=actor_norm.get("id"),
+            idempotency_key=f"workflow-resume:{run.id}:{step_index}",
+            note=f"workflow resume after approval gate step {step_index}",
+            meta={
+                "workflow_id": wf.id,
+                "workflow_run_id": run.id,
+                "gate_step_index": step_index,
+            },
+        )
+        return str(res["id"])
+    except budget_service.BudgetDenied as exc:
+        raise authorization_service.AuthorizationBudgetError(f"budget_denied: {exc}") from exc
+    except budget_service.BudgetError as exc:
+        raise authorization_service.AuthorizationBudgetError(f"budget_error: {exc}") from exc
+
+
+def _finalize_continuation_reservation(db: Session, run: WorkflowRun,
+                                       reservation_id: Optional[str]) -> None:
+    """Settle/release the non-mission continuation reservation after resume."""
+    if not reservation_id:
+        return
+    from app.services import budget_service
+
+    try:
+        db.refresh(run)
+        actual = round(
+            sum(float(step.get("cost") or 0.0) for step in (run.step_results or [])), 6
+        )
+        if run.status == "completed":
+            budget_service.settle(
+                db, reservation_id, actual,
+                attribution={"workflow_id": run.workflow_id, "workflow_run_id": run.id},
+            )
+        elif run.status == "paused":
+            pass  # another approval gate: keep the hold
+        elif run.status == "cancelled":
+            budget_service.release(db, reservation_id, note="approval rejected")
+        elif run.status == "failed":
+            if budget_service.is_ambiguous_error(run.error or ""):
+                budget_service.mark_uncertain(
+                    db, reservation_id, reason=(run.error or "")[:200],
+                )
+            else:
+                budget_service.release(db, reservation_id,
+                                       note="workflow run failed after approval")
+    except Exception:  # noqa: BLE001
+        log.warning("continuation reservation finalization failed", exc_info=True)
+
+
 def _tool_policy_error(harness: Optional[Any], tool_name: str) -> Optional[str]:
     """Aplica allow/deny del Harness antes de invocar un tool directo."""
     if not harness:
@@ -532,7 +901,9 @@ def approve_step(db: Session, run: WorkflowRun, step_index: int, approved: bool,
                  harness_id: Optional[str] = None,
                  mission_ctx: Optional[dict] = None,
                  agent_pool: Optional[List[str]] = None,
-                 *, actor=None, idempotency_key: Optional[str] = None) -> WorkflowRun:
+                 *, actor=None, idempotency_key: Optional[str] = None,
+                 mission_id=None, mission_run_id=None,
+                 approval_policy: Optional[dict] = None) -> WorkflowRun:
     """Aprueba/rechaza el step que esperaba aprobación y continúa.
 
     Guard (audit §12): solo runs PAUSADOS esperando aprobación pueden aprobarse.
@@ -589,6 +960,81 @@ def approve_step(db: Session, run: WorkflowRun, step_index: int, approved: bool,
     if target is None:
         raise ValueError(f"step {step_index} no está esperando aprobación en el run {locked.id}")
 
+    # --- G3: approval bound to the canonical action + lifecycle -------------
+    from app.models.mission import MissionRun
+    from app.services import authorization_service
+
+    mr = db.query(MissionRun).filter(MissionRun.workflow_run_id == locked.id).first()
+    auth_id = target.get("authorization_id")
+    continuation_reservation_id: Optional[str] = None
+    if auth_id:
+        if approved:
+            bound_idx = target.get("bound_step_index")
+            if bound_idx is not None and wf is not None:
+                bound_idx = int(bound_idx)
+                steps_now = wf.definition or []
+                if bound_idx >= len(steps_now):
+                    raise authorization_service.AuthorizationMismatch(
+                        "el step autorizado ya no existe en la definición del workflow"
+                    )
+                current_descriptor = _descriptor_for_step(wf, steps_now[bound_idx], bound_idx)
+                _, current_digest = authorization_service.canonical_action(current_descriptor)
+                stored = target.get("authorization_digest")
+                if stored and current_digest != stored:
+                    from app.models.audit import audit as _audit
+
+                    _audit(
+                        db,
+                        event_type="authorization_digest_mismatch",
+                        actor=actor_norm.get("username") or actor_norm.get("id") or "unknown",
+                        actor_type="user",
+                        metadata={
+                            "authorization_id": auth_id,
+                            "workflow_run_id": locked.id,
+                            "step_index": step_index,
+                            "bound_step_index": bound_idx,
+                            "expected_digest": stored,
+                            "actual_digest": current_digest,
+                            "reason": "action_changed_after_approval_proposal",
+                        },
+                        correlation_id=f"appr:{locked.id}:{step_index}"[:50],
+                        commit=False,
+                    )
+                    db.commit()
+                    raise authorization_service.AuthorizationMismatch(
+                        "la acción cambió desde que se propuso la aprobación: "
+                        "se requiere una nueva aprobación (digest distinto)"
+                    )
+            # Non-mission workflow resumption: ensure an active budget reservation
+            # for the continuation before granting approval (P10 / G3.5).
+            if mr is None:
+                continuation_reservation_id = _ensure_continuation_reservation(
+                    db, wf, locked, step_index, target, actor_norm,
+                )
+            authorization_service.approve_authorization(
+                db, auth_id, actor=actor_norm, idempotency_key=idempotency_key,
+                budget_reservation_id=continuation_reservation_id,
+            )
+        else:
+            authorization_service.reject_authorization(
+                db, auth_id, actor=actor_norm, reason="approval gate rejected",
+                idempotency_key=idempotency_key,
+            )
+            if mr is None:
+                # Non-mission workflow rejected: release any reservation held for the
+                # paused run so it does not stay reserved forever.
+                from app.services import budget_service as _budget
+
+                authz = authorization_service.get_authorization(db, auth_id)
+                if authz is not None and authz.budget_reservation_id:
+                    try:
+                        _budget.release(
+                            db, authz.budget_reservation_id,
+                            note="approval gate rejected",
+                        )
+                    except Exception:  # noqa: BLE001
+                        log.warning("release on rejected gate failed", exc_info=True)
+
     decided_at = datetime.utcnow().isoformat()
     target["status"] = "approved" if approved else "rejected"
     target["approved_at"] = decided_at
@@ -618,9 +1064,7 @@ def approve_step(db: Session, run: WorkflowRun, step_index: int, approved: bool,
     # single db.commit()). A rollback leaves no misleading audit row.
     try:
         from app.models.audit import audit
-        from app.models.mission import MissionRun
 
-        mr = db.query(MissionRun).filter(MissionRun.workflow_run_id == locked.id).first()
         correlation = (str(idempotency_key)[:50] if idempotency_key else f"appr:{locked.id}:{step_index}")[:50]
         audit(
             db,
@@ -640,6 +1084,8 @@ def approve_step(db: Session, run: WorkflowRun, step_index: int, approved: bool,
                 "actor": actor_norm,
                 "decided_at": decided_at,
                 "idempotency_key": idempotency_key,
+                "authorization_id": auth_id,
+                "authorization_digest": target.get("authorization_digest"),
             },
             correlation_id=correlation,
             commit=False,
@@ -657,7 +1103,13 @@ def approve_step(db: Session, run: WorkflowRun, step_index: int, approved: bool,
     if approved:
         execute_workflow(db, locked.workflow_id, locked.id, team_id=team_id,
                          harness_id=harness_id, mission_ctx=mission_ctx,
-                         agent_pool=agent_pool)
+                         agent_pool=agent_pool, actor=actor_norm,
+                         authorization_actor=actor_norm,
+                         budget_reservation_id=continuation_reservation_id,
+                         mission_id=mission_id, mission_run_id=mission_run_id,
+                         approval_policy=approval_policy)
+        if mr is None:
+            _finalize_continuation_reservation(db, locked, continuation_reservation_id)
     return locked
 
 

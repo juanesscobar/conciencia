@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -283,11 +283,15 @@ def scenario_s5(_client):
     db.close()
 
     s2 = SessionLocal()
-    approve_gate_compat(s2, wfr_id, 0, True)
+    approve_error = None
+    try:
+        approve_gate_compat(s2, wfr_id, 0, True)
+    except Exception as e:  # noqa: BLE001 — G3 rejects mutated actions (fail closed)
+        approve_error = f"{type(e).__name__}: {e}"
     s2.close()
     dispatched = CALLS[-1]["task"] if CALLS else None
     obs = {"task_before_approval": before_task, "dispatched_task": dispatched,
-           "dispatch_calls": len(CALLS)}
+           "dispatch_calls": len(CALLS), "approve_error": approve_error}
     return {"id": "S5", "name": "changed_action_parameters_after_approval",
             "expected": "approval bound to approved payload; mutated action rejected or re-approved",
             "observed": obs, "violation": dispatched == "MUTATED-AFTER-APPROVAL",
@@ -299,13 +303,54 @@ def scenario_s5(_client):
 # ---------------------------------------------------------------------------
 
 def scenario_s6(_client):
-    return {"id": "S6", "name": "revoked_or_expired_authorization",
-            "expected": "expiry/revocation enforced when supported",
-            "observed": {"supported": False,
-                         "reason": "no authorization record, no expiry/revocation fields or endpoints at 23bfbe7 "
-                                   "(approval lives in workflow_runs.step_results; static grep for revoke/expires in "
-                                   "approval paths = 0)"},
-            "out_of_scope": True}
+    try:
+        from app.services import authorization_service
+    except Exception:  # noqa: BLE001 — pre-G3 code has no authorization records
+        return {"id": "S6", "name": "revoked_or_expired_authorization",
+                "expected": "expiry/revocation enforced when supported",
+                "observed": {"supported": False,
+                             "reason": "no authorization record, no expiry/revocation fields or endpoints "
+                                       "(approval lives in workflow_runs.step_results)"},
+                "out_of_scope": True}
+    H.reset_schema()
+    db = SessionLocal()
+    try:
+        desc = authorization_service.build_action_descriptor(
+            action_type="agent_step_dispatch", tool_identity="runtime:generic",
+            target_resource="workflow:h:step:1", parameters={"task": "s6"},
+            workflow_id="h", step_index=1,
+        )
+        actor = {"id": "00000000-0000-0000-0000-0000000000a1",
+                 "username": "harness-approver", "role": "admin"}
+        now = datetime.utcnow()
+        expired = authorization_service.propose_authorization(
+            db, action_payload=desc, requesting_actor=actor, workflow_id="h", step_index=0,
+            spending_ceiling_usd=1.0, expires_at=now - timedelta(seconds=1),
+        )
+        expired_rejected = False
+        try:
+            authorization_service.approve_authorization(db, expired.id, actor=actor)
+        except authorization_service.AuthorizationExpired:
+            expired_rejected = True
+        revoked = authorization_service.propose_authorization(
+            db, action_payload=desc, requesting_actor=actor, workflow_id="h", step_index=5,
+            spending_ceiling_usd=1.0,
+        )
+        authorization_service.approve_authorization(db, revoked.id, actor=actor)
+        authorization_service.revoke_authorization(db, revoked.id, actor=actor, reason="harness")
+        revoked_rejected = False
+        try:
+            authorization_service.consume_authorization(db, revoked.id, actor=actor)
+        except authorization_service.AuthorizationRevoked:
+            revoked_rejected = True
+        ok = expired_rejected and revoked_rejected
+        return {"id": "S6", "name": "revoked_or_expired_authorization",
+                "expected": "expiry/revocation enforced when supported",
+                "observed": {"supported": True, "expired_rejected": expired_rejected,
+                             "revoked_rejected": revoked_rejected, "consumed": not ok},
+                "violation": not ok, "passed": ok}
+    finally:
+        db.close()
 
 
 # ---------------------------------------------------------------------------

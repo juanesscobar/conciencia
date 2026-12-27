@@ -71,6 +71,11 @@ class ApprovalRequest(BaseModel):
     approved: bool
 
 
+class ApprovalRevokeRequest(BaseModel):
+    step_index: Optional[int] = None
+    reason: Optional[str] = None
+
+
 @router.post("/", response_model=WorkflowResponse, status_code=201)
 def create_wf(req: WorkflowCreate, db: Session = Depends(get_db)):
     definition = [s.model_dump() for s in req.steps]
@@ -137,7 +142,9 @@ def run_wf(
     except budget_service.BudgetDenied as e:
         raise HTTPException(status_code=402, detail=f"budget_denied: {e}")
     try:
-        run = execute_workflow(db, wf.id)
+        run = execute_workflow(
+            db, wf.id, actor=current_user, budget_reservation_id=reservation["id"],
+        )
     except Exception as e:  # noqa: BLE001
         try:
             if budget_service.is_ambiguous_error(e):
@@ -148,12 +155,23 @@ def run_wf(
             pass
         raise HTTPException(status_code=500, detail=str(e)[:300])
 
+    if run.status == "paused":
+        # G3: keep the reservation held while the workflow waits for human approval.
+        return RunResponse(**run.to_dict())
     actual = round(sum(float(step.get("cost") or 0.0) for step in (run.step_results or [])), 6)
     try:
-        budget_service.settle(
-            db, reservation["id"], actual,
-            attribution={"workflow_id": wf.id, "workflow_run_id": run.id},
-        )
+        if run.status == "failed":
+            if budget_service.is_ambiguous_error(run.error or ""):
+                budget_service.mark_uncertain(
+                    db, reservation["id"], reason=(run.error or "")[:200],
+                )
+            else:
+                budget_service.release(db, reservation["id"], note="workflow run failed")
+        else:
+            budget_service.settle(
+                db, reservation["id"], actual,
+                attribution={"workflow_id": wf.id, "workflow_run_id": run.id},
+            )
     except Exception:  # noqa: BLE001
         pass
     return RunResponse(**run.to_dict())
@@ -198,7 +216,7 @@ def approve_run(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    from app.services import approval_service
+    from app.services import approval_service, authorization_service
 
     run = db.query(WorkflowRun).filter(WorkflowRun.id == run_id).first()
     if not run:
@@ -213,6 +231,39 @@ def approve_run(
         )
     except approval_service.AuthorizationError as e:
         raise HTTPException(status_code=403, detail=str(e))
+    except authorization_service.AuthorizationBudgetError as e:
+        raise HTTPException(status_code=402, detail=f"budget_denied: {e}")
+    except authorization_service.AuthorizationStateError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except authorization_service.AuthorizationError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RunResponse(**run.to_dict())
+
+
+@router.post("/runs/{run_id}/revoke", response_model=RunResponse)
+def revoke_run(
+    run_id: str,
+    req: Optional[ApprovalRevokeRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """G3: revoke a pending approval gate before consumption."""
+    from app.services import approval_service, authorization_service
+
+    run = db.query(WorkflowRun).filter(WorkflowRun.id == run_id).first()
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    try:
+        run = approval_service.revoke_gate(
+            db, run_id, (req.step_index if req else None),
+            actor=current_user, reason=(req.reason if req else None),
+        )
+    except approval_service.AuthorizationError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except authorization_service.AuthorizationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return RunResponse(**run.to_dict())

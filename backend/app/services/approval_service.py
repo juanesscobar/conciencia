@@ -239,3 +239,100 @@ def mission_ref_for_run(db: Session, workflow_run_id: str) -> Optional[str]:
 
     mr = db.query(MissionRun).filter(MissionRun.workflow_run_id == workflow_run_id).first()
     return str(mr.mission_id) if mr else None
+
+
+def revoke_gate(
+    db: Session,
+    workflow_run_id: str,
+    step_index: Optional[int] = None,
+    *,
+    actor: Any = None,
+    reason: Optional[str] = None,
+):
+    """G3: explicitly revoke a pending approval gate before consumption.
+
+    Revokes the bound ActionAuthorization (if any), cancels the paused run and
+    records the decision + audit in the same transaction. After the
+    authorization is CONSUMED, revocation can no longer prevent the dispatched
+    external action; the service refuses it (terminal state).
+    """
+    import copy
+    from datetime import datetime
+
+    from app.models.audit import audit
+    from app.models.mission import Mission, MissionRun
+    from app.models.workflow import Workflow, WorkflowRun
+    from app.services import authorization_service
+
+    actor_norm = require_approver(actor, action="revoke")
+    wf_run = _resolve_workflow_run(db, workflow_run_id)
+    if not wf_run:
+        raise ValueError(f"WorkflowRun no encontrado: {workflow_run_id}")
+
+    waiting = [s for s in (wf_run.step_results or []) if s.get("status") == "waiting_approval"]
+    if step_index is None:
+        if not waiting:
+            raise ValueError("el run no tiene steps esperando aprobación")
+        step_index = int(waiting[0].get("step_index", wf_run.current_step or 0))
+    else:
+        step_index = int(step_index)
+    target = next(
+        (s for s in waiting if int(s.get("step_index", -1)) == step_index), None,
+    )
+    if target is None:
+        raise ValueError(f"step {step_index} no está esperando aprobación en el run {wf_run.id}")
+
+    auth_id = target.get("authorization_id")
+    if auth_id:
+        authorization_service.revoke_authorization(
+            db, auth_id, actor=actor_norm, reason=reason,
+        )
+
+    results = copy.deepcopy(wf_run.step_results or [])
+    for r in results:
+        if r.get("step_index") == step_index and r.get("status") == "waiting_approval":
+            r["status"] = "revoked"
+            r["revoked_at"] = datetime.utcnow().isoformat()
+            r["revoked_by"] = {
+                "id": actor_norm.get("id"),
+                "username": actor_norm.get("username"),
+                "role": actor_norm.get("role"),
+            }
+            r["revoke_reason"] = reason
+    wf_run.step_results = results
+    wf_run.status = "cancelled"
+    wf_run.paused_at = None
+    wf_run.completed_at = datetime.utcnow()
+    wf = db.query(Workflow).filter(Workflow.id == wf_run.workflow_id).first()
+    if wf:
+        wf.status = "cancelled"
+        wf.completed_at = datetime.utcnow()
+
+    mr = db.query(MissionRun).filter(MissionRun.workflow_run_id == wf_run.id).first()
+    if mr is not None:
+        mr.status = "cancelled"
+        mission = db.query(Mission).filter(Mission.id == mr.mission_id).first()
+        if mission is not None and mission.status in ("waiting_approval", "running", "paused"):
+            mission.status = "cancelled"
+
+    audit(
+        db,
+        event_type="approval_revoked",
+        actor=actor_norm.get("username") or actor_norm.get("id") or "unknown",
+        actor_type="user",
+        metadata={
+            "workflow_run_id": wf_run.id,
+            "workflow_id": wf_run.workflow_id,
+            "step_index": step_index,
+            "step_name": target.get("step_name"),
+            "authorization_id": auth_id,
+            "reason": reason,
+            "actor": actor_norm,
+            "decided_at": datetime.utcnow().isoformat(),
+        },
+        correlation_id=f"revoke:{wf_run.id}:{step_index}"[:50],
+        commit=False,
+    )
+    db.commit()
+    db.refresh(wf_run)
+    return wf_run

@@ -47,6 +47,53 @@ def _coerce_uuid(value, field: str):
         raise ValueError(f"{field} inválido (UUID esperado): {value}") from exc
 
 
+def _validate_approval_policy(policy) -> dict:
+    """G3/P4: explicit, fail-closed validation of Mission.approval_policy.
+
+    Missing/empty policy -> explicit default (no extra approval required at
+    mission level; workflow gates still apply). Invalid policy -> fail closed.
+    """
+    if policy in (None, {}):
+        return {"require_approval": False, "approvers": []}
+    if not isinstance(policy, dict):
+        raise ValueError(
+            "approval_policy inválida: debe ser un objeto JSON (fail closed)"
+        )
+    require = policy.get("require_approval", False)
+    if not isinstance(require, bool):
+        raise ValueError(
+            "approval_policy inválida: require_approval debe ser booleano (fail closed)"
+        )
+    approvers = policy.get("approvers", [])
+    if approvers is None:
+        approvers = []
+    if not isinstance(approvers, list) or any(
+        not isinstance(a, str) or not a.strip() for a in approvers
+    ):
+        raise ValueError(
+            "approval_policy inválida: approvers debe ser una lista de usernames (fail closed)"
+        )
+    normalized = dict(policy)
+    normalized["require_approval"] = require
+    normalized["approvers"] = [a.strip() for a in approvers]
+    return normalized
+
+
+def _workflow_has_approval_gate(wf: Workflow) -> bool:
+    """True when the workflow definition declares at least one approval gate."""
+    def walk(steps) -> bool:
+        for st in steps or []:
+            if not isinstance(st, dict):
+                continue
+            if st.get("approval"):
+                return True
+            if st.get("steps") and walk(st.get("steps")):
+                return True
+        return False
+
+    return walk(wf.definition or [])
+
+
 def create_mission(
     db: Session,
     *,
@@ -241,6 +288,15 @@ def run_mission(
     if not wf:
         raise ValueError(f"Workflow no encontrado: {mission.workflow_id}")
 
+    # G3 (P4): Mission.approval_policy enforcement. Explicit, fail-closed.
+    approval_policy = _validate_approval_policy(mission.approval_policy)
+    if (approval_policy.get("require_approval") or approval_policy.get("approvers")):
+        if not _workflow_has_approval_gate(wf):
+            raise ValueError(
+                "approval_policy exige aprobación humana pero el workflow de la misión "
+                "no declara ningún approval gate; se rechaza (fail closed)"
+            )
+
     budget_dict = mission.budget or {}
     estimate_usd = 0.0
     for key in ("estimate_usd", "estimated_usd", "estimated_cost_usd"):
@@ -376,6 +432,10 @@ def run_mission(
             db, wf.id, team_id=mission.team_id,
             harness_id=mission.harness_id, mission_ctx=mission_ctx,
             agent_pool=[str(a) for a in (mission.agent_ids or [])] or None,
+            actor=actor_norm, authorization_actor=actor_norm,
+            budget_reservation_id=reservation_id,
+            mission_id=mission.id, mission_run_id=run.id,
+            approval_policy=approval_policy,
         )
         _sync_mission_run(db, mission, run, wf_run, mission_ctx)
 
@@ -403,7 +463,13 @@ def run_mission(
                 except (TypeError, ValueError):
                     actual = 0.0
             if run.status == "failed":
-                budget_service.release(db, reservation_id, note="mission run failed")
+                if budget_service.is_ambiguous_error(run.error or ""):
+                    # G3/P5: unknown dispatch outcome preserves uncertainty.
+                    budget_service.mark_uncertain(
+                        db, reservation_id, reason=(run.error or "")[:200],
+                    )
+                else:
+                    budget_service.release(db, reservation_id, note="mission run failed")
             elif run.status == "waiting_approval":
                 # G2: keep the reservation held while paused at an approval gate;
                 # it is settled/released when the approval path completes the run.
@@ -421,7 +487,10 @@ def run_mission(
         db.commit()
         if reservation_id:
             try:
-                budget_service.release(db, reservation_id, note=f"run exception: {e}")
+                if budget_service.is_ambiguous_error(e):
+                    budget_service.mark_uncertain(db, reservation_id, reason=str(e)[:200])
+                else:
+                    budget_service.release(db, reservation_id, note=f"run exception: {e}")
             except Exception:  # noqa: BLE001
                 log.warning("budget release failed", exc_info=True)
     except KeyboardInterrupt:
@@ -490,6 +559,9 @@ def approve_mission_step(
         agent_pool=[str(a) for a in (mission.agent_ids or [])] or None,
         actor=actor_norm,
         idempotency_key=idempotency_key,
+        mission_id=mission.id,
+        mission_run_id=run.id,
+        approval_policy=_validate_approval_policy(mission.approval_policy),
     )
     # approve_step ya re-ejecuta el workflow internamente si approved
     db.refresh(wf_run)
@@ -520,7 +592,10 @@ def approve_mission_step(
                 elif run.status == "cancelled":
                     budget_service.release(db, str(r.id), note="approval rejected")
                 elif run.status == "failed":
-                    budget_service.release(db, str(r.id), note="mission run failed after approval")
+                    if budget_service.is_ambiguous_error(run.error or ""):
+                        budget_service.mark_uncertain(db, str(r.id), reason=(run.error or "")[:200])
+                    else:
+                        budget_service.release(db, str(r.id), note="mission run failed after approval")
                 else:
                     actual = float((run.cost_usd or {}).get("total", 0.0) or 0.0)
                     budget_service.settle(
