@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.routers.auth import get_current_user
 from app.services.webmcp import client as wm
+from app.models.user import User
 
 router = APIRouter(prefix="/api/v1/webmcp", tags=["webmcp"], dependencies=[Depends(get_current_user)])
 
@@ -23,12 +24,64 @@ class WebMCPRun(BaseModel):
 
 
 @router.post("/run")
-def webmcp_run(req: WebMCPRun, db: Session = Depends(get_db)):
-    """Ejecuta acciones contra una app WebMCP-enabled y devuelve la evidencia."""
+def webmcp_run(req: WebMCPRun, db: Session = Depends(get_db),
+               current_user: User = Depends(get_current_user)):
+    """Ejecuta acciones contra una app WebMCP-enabled y devuelve la evidencia.
+
+    G4: direct execution is governed — policy-authorized ActionAuthorization +
+    durable ExecutionIntent (outbox) + atomic consume/claim/fencing/outcome.
+    Setting governance.direct_execution_policy=blocked rejects this path.
+    """
+    from app.services import authorization_service, execution_service
+
+    descriptor = authorization_service.build_action_descriptor(
+        action_type="webmcp_action",
+        tool_identity=f"webmcp:{req.url}",
+        target_resource=f"webmcp:{req.url}",
+        parameters={"url": req.url, "actions": req.actions},
+        workflow_id=None,
+        step_index=None,
+    )
+
+    def _dispatch(_intent):
+        try:
+            evidence = wm.run_script(req.url, req.actions)
+        except wm.WebMCPError as e:
+            return {"ok": False, "error": str(e), "confirmed_failure": True,
+                    "outcome": {"status": "failed", "confirmed_failure": True}}
+        failed = [a for a in (evidence.get("action_log") or []) if not a.get("ok")]
+        return {
+            "ok": True,
+            "result": evidence,
+            "outcome": {
+                "status": "completed" if not failed else "failed",
+                "actions_count": evidence.get("actions_count"),
+                "failed_actions": len(failed),
+            },
+        }
+
     try:
-        return wm.run_script(req.url, req.actions)
-    except wm.WebMCPError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        result = execution_service.run_direct_action(
+            db,
+            actor=current_user,
+            descriptor=descriptor,
+            dispatch_fn=_dispatch,
+            spending_ceiling_usd=0.0,
+            correlation_id=f"webmcp:{req.url[:40]}",
+        )
+    except authorization_service.AuthorizationError as e:
+        raise HTTPException(status_code=403, detail=f"direct_execution_blocked: {e}")
+    except execution_service.ExecutionError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+    intent = result["intent"]
+    if intent.state == "failed_confirmed":
+        raise HTTPException(status_code=400, detail=intent.error or "webmcp error")
+    dispatch_result = result.get("dispatch_result") or {}
+    evidence = dispatch_result.get("result")
+    if evidence is None:
+        raise HTTPException(status_code=502, detail="webmcp execution outcome unknown")
+    return evidence
 
 
 @router.get("/demo")

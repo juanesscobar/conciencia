@@ -216,8 +216,14 @@ def start_job(job_id: str) -> None:
     t.start()
 
 
-def create_job(db: Session, *, name: Optional[str], project_id: Optional[str], criteria: Optional[dict]) -> LeadHunterJob:
-    """Crea el job en estado pending y lo lanza."""
+def create_job(db: Session, *, name: Optional[str], project_id: Optional[str],
+               criteria: Optional[dict], start_thread: bool = True) -> LeadHunterJob:
+    """Crea el job en estado pending y (por defecto) lo lanza en su thread daemon.
+
+    start_thread=False permite ejecutar el job de forma sincrónica (tests de
+    `_execute` y runners que controlan el ciclo de vida del worker), sin dejar un
+    thread daemon compitiendo por la misma sesión/transacción.
+    """
     job = LeadHunterJob(
         id=str(uuid.uuid4()),
         name=name or "Prospeccion",
@@ -228,5 +234,6 @@ def create_job(db: Session, *, name: Optional[str], project_id: Optional[str], c
     db.add(job)
     db.commit()
     db.refresh(job)
-    start_job(job.id)
+    if start_thread:
+        start_job(job.id)
     return job

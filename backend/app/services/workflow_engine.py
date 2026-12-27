@@ -138,7 +138,7 @@ def execute_workflow(db: Session, workflow_id: str, run_id: str | None = None,
         bound_gate = _bound_gate_for_step(results, idx)
         if bound_gate is not None:
             snapshot, auth_error = _consume_bound_authorization(
-                db, wf, steps, idx, bound_gate, authorization_actor,
+                db, wf, steps, idx, bound_gate, authorization_actor, run_id=run.id,
             )
             if auth_error:
                 run.status = "failed"
@@ -575,9 +575,10 @@ def _consume_bound_authorization(
     idx: int,
     gate: dict,
     authorization_actor=None,
+    run_id: Optional[str] = None,
 ) -> Tuple[Optional[dict], Optional[str]]:
     """Validate + atomically consume the authorization for the actual dispatch."""
-    from app.services import approval_service, authorization_service
+    from app.services import approval_service, authorization_service, execution_service
 
     auth_id = gate.get("authorization_id")
     if not auth_id:
@@ -586,6 +587,7 @@ def _consume_bound_authorization(
     if not actor:
         return None, "gate aprobado sin actor aprobador registrado"
     descriptor = _descriptor_for_step(wf, steps[idx], idx)
+    evidence_ref = f"workflow_run:{run_id}:step:{idx}" if run_id else None
     try:
         snapshot = authorization_service.consume_authorization(
             db,
@@ -595,16 +597,37 @@ def _consume_bound_authorization(
             action_type=descriptor["action_type"],
             tool_identity=descriptor["tool_identity"],
             target_resource=descriptor["target_resource"],
+            evidence_ref=evidence_ref,
         )
-        authorization_service.record_dispatch_attempt(
-            db, auth_id, actor=approval_service.normalize_actor(actor),
-            evidence_ref=f"workflow_run:{snapshot.get('workflow_run_id')}:step:{idx}",
-        )
-        return snapshot, None
     except authorization_service.AuthorizationError as exc:
         return None, f"authorization_denied: {exc}"
     except Exception as exc:  # noqa: BLE001 — storage errors fail closed
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
         return None, f"authorization_unavailable: {exc}"
+
+    # G4: claim + fence the durable execution intent before dispatch
+    # (the external call never runs inside the claim transaction).
+    intent_id = snapshot.get("execution_intent_id")
+    if not intent_id:
+        return None, "authorization_consumed_without_execution_intent"
+    worker_id = f"workflow_engine:{run_id or wf.id}:{idx}"
+    try:
+        intent = execution_service.claim_intent(db, intent_id, worker_id)
+        fencing_token = intent.fencing_token
+        execution_service.mark_dispatching(db, intent_id, worker_id, fencing_token)
+    except Exception as exc:  # noqa: BLE001 — fail closed before dispatch
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return None, f"execution_intent_unavailable: {exc}"
+    snapshot = dict(snapshot)
+    snapshot["worker_id"] = worker_id
+    snapshot["fencing_token"] = fencing_token
+    return snapshot, None
 
 
 def _attach_authorization_refs(entry: dict, consumed_auth: Optional[dict]) -> None:
@@ -613,19 +636,48 @@ def _attach_authorization_refs(entry: dict, consumed_auth: Optional[dict]) -> No
         return
     entry["authorization_id"] = consumed_auth.get("authorization_id")
     entry["authorization_digest"] = consumed_auth.get("payload_digest")
+    entry["execution_intent_id"] = consumed_auth.get("execution_intent_id")
     entry["authorization_execution_state"] = "dispatched"
     entry["evidence_ref"] = f"workflow_run:{consumed_auth.get('workflow_run_id')}:step:{entry.get('step_index')}"
 
 
 def _record_consumed_outcome(db: Session, consumed_auth: dict, *, error: Optional[str],
                              cost: float) -> None:
-    """Record the dispatch outcome (unknown outcomes preserved as uncertain)."""
-    from app.services import authorization_service, budget_service
+    """Record the dispatch outcome through the execution outbox (G4).
 
+    Unknown outcomes preserve uncertainty (intent -> uncertain, authorization
+    outcome_unknown, budget reservation -> uncertain, never auto-released).
+    """
+    from app.services import authorization_service, budget_service, execution_service
+
+    ambiguous = bool(error and budget_service.is_ambiguous_error(error))
+    state = "executed" if not error else ("uncertain" if ambiguous else "failed_confirmed")
+    intent_id = consumed_auth.get("execution_intent_id")
+    worker_id = consumed_auth.get("worker_id")
+    fencing_token = consumed_auth.get("fencing_token")
+    if intent_id and worker_id is not None and fencing_token is not None:
+        try:
+            execution_service.record_execution_outcome(
+                db,
+                intent_id,
+                worker_id,
+                fencing_token,
+                state=state,
+                error=error,
+                outcome={
+                    "status": "completed" if not error else "failed",
+                    "cost_usd": float(cost or 0.0),
+                },
+                actual_cost_usd=float(cost or 0.0) if state == "executed" else None,
+            )
+        except Exception:  # noqa: BLE001 — outcome recording must not mask step outcome
+            log.warning("record_execution_outcome failed for intent %s", intent_id, exc_info=True)
+        return
+
+    # Legacy fallback (no durable intent attached): keep G3 behavior.
     auth_id = consumed_auth.get("authorization_id")
     if not auth_id:
         return
-    ambiguous = bool(error and budget_service.is_ambiguous_error(error))
     try:
         authorization_service.record_dispatch_outcome(
             db,

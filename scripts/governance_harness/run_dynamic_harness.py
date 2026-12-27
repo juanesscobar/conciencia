@@ -514,6 +514,13 @@ def _run_crash(mode: str, marker: str = ""):
 
 
 def scenario_s9(_client):
+    try:
+        from app.services import execution_service  # noqa: F401 — G4 marker
+        g4 = True
+    except Exception:  # noqa: BLE001 — pre-G4 code has no durable execution outbox
+        g4 = False
+    if g4:
+        return _scenario_s9_g4()
     before = _run_crash("before")
     marker = str(HERE / "_external_effect_marker.txt")
     if Path(marker).exists():
@@ -525,6 +532,155 @@ def scenario_s9(_client):
     return {"id": "S9", "name": "worker_interruption_before_and_after_external_execution",
             "expected": "interrupted worker: no silent duplicate; reservation recovered/expired; state resolvable",
             "observed": obs, "violation": stuck}
+
+
+def _scenario_s9_g4():
+    """G4 S9: interrupted worker on an outbox execution intent.
+
+    (a) crash after claim before dispatch -> requeued, recovered and executed once;
+    (b) crash after the mocked external side effect before local persistence ->
+        reconciling (NEVER auto-redispatched), reservation stays uncertain,
+        authorized reconciliation verifies and settles it.
+    """
+    import uuid as _uuid
+
+    from app.models.budget import BudgetReservation
+    from app.services import authorization_service, execution_service
+
+    marker = str(HERE / "_external_effect_marker.txt")
+    if Path(marker).exists():
+        Path(marker).unlink()
+    actor = G1_ACTOR
+
+    def _make_intent(tag):
+        H.reset_schema()
+        db = SessionLocal()
+        agent = H.make_agent(db, f"agent-s9-{tag}")
+        wf = H.make_workflow(db, [{"name": "work", "task": "crash work", "agent_id": str(agent.id)}])
+        mission = H.make_mission(db, workflow_id=wf.id, budget={"cost_limit": 10.0})
+        res = budget_service.authorize(db, mission.id, 0.5, operation="mission_run")
+        desc = authorization_service.build_action_descriptor(
+            action_type="agent_step_dispatch",
+            tool_identity=f"agent:{agent.id}:runtime:generic",
+            target_resource=f"workflow:{wf.id}:step:0",
+            parameters={"name": "work", "task": "crash work", "agent_id": str(agent.id)},
+            workflow_id=wf.id, step_index=0,
+        )
+        authz = authorization_service.propose_authorization(
+            db, action_payload=desc, requesting_actor=actor, mission_id=mission.id,
+            workflow_id=wf.id, step_index=0, budget_reservation_id=res["id"],
+        )
+        authorization_service.approve_authorization(db, authz.id, actor=actor)
+        snap = authorization_service.consume_authorization(
+            db, authz.id, actor=actor, dispatch_payload=desc,
+        )
+        out = {"mission_id": str(mission.id), "reservation_id": str(res["id"]),
+               "intent_id": snap["execution_intent_id"]}
+        db.close()
+        return out
+
+    env = dict(os.environ)
+    future = datetime.utcnow() + timedelta(seconds=3600)
+
+    # (a) crash after claim, before dispatch
+    b = _make_intent("before")
+    r1 = subprocess.run(
+        [sys.executable, str(HERE / "worker_g4_crash.py"), "--mode", "before",
+         "--intent-id", b["intent_id"]],
+        env=env, capture_output=True, text=True, timeout=90,
+    )
+    db = SessionLocal()
+    rec_b = execution_service.recover_expired_intents(db, now=future)
+    claimed = execution_service.claim_next_intent(db, "s9-recovery-worker")
+    executed_after_recovery = False
+    if claimed is not None and claimed.id == b["intent_id"]:
+        execution_service.mark_dispatching(db, claimed.id, "s9-recovery-worker",
+                                           claimed.fencing_token)
+        done = execution_service.record_execution_outcome(
+            db, claimed.id, "s9-recovery-worker", claimed.fencing_token, state="executed",
+            outcome={"status": "completed", "cost_usd": 0.0}, actual_cost_usd=0.0,
+        )
+        executed_after_recovery = done.state == "executed"
+    db.expire_all()
+    intent_b = execution_service.get_intent(db, b["intent_id"])
+    res_b = db.query(BudgetReservation).filter(
+        BudgetReservation.id == _uuid.UUID(b["reservation_id"])
+    ).first()
+    before_obs = {
+        "worker_returncode": r1.returncode,
+        "requeued": b["intent_id"] in rec_b["requeued"],
+        "intent_state": intent_b.state if intent_b else None,
+        "attempt_count": intent_b.attempt_count if intent_b else None,
+        "reservation_status": res_b.status if res_b else None,
+        "executed_after_recovery": executed_after_recovery,
+    }
+    db.close()
+
+    # (b) crash after mocked external side effect, before local persistence
+    a = _make_intent("after")
+    r2 = subprocess.run(
+        [sys.executable, str(HERE / "worker_g4_crash.py"), "--mode", "after",
+         "--intent-id", a["intent_id"], "--marker", marker],
+        env=env, capture_output=True, text=True, timeout=90,
+    )
+    marker_present = Path(marker).exists()
+    db2 = SessionLocal()
+    rec_a = execution_service.recover_expired_intents(db2, now=future)
+    db2.expire_all()
+    intent_a = execution_service.get_intent(db2, a["intent_id"])
+    res_a = db2.query(BudgetReservation).filter(
+        BudgetReservation.id == _uuid.UUID(a["reservation_id"])
+    ).first()
+    state_after_recovery = intent_a.state if intent_a else None
+    res_status_after_recovery = res_a.status if res_a else None
+    not_auto_redispatched = execution_service.claim_next_intent(db2, "s9-second-worker") is None
+    reconciled = execution_service.reconcile_execution(
+        db2, a["intent_id"], actor=actor, resolution="verified",
+        actual_cost_usd=0.01, evidence={"marker": marker_present},
+        reason="harness S9: provider side effect verified",
+    )
+    db2.expire_all()
+    res_a2 = db2.query(BudgetReservation).filter(
+        BudgetReservation.id == _uuid.UUID(a["reservation_id"])
+    ).first()
+    after_obs = {
+        "worker_returncode": r2.returncode,
+        "external_side_effect_marker": marker_present,
+        "reconciling": a["intent_id"] in rec_a["reconciling"],
+        "intent_state_after_recovery": state_after_recovery,
+        "reservation_status_after_recovery": res_status_after_recovery,
+        "not_auto_redispatched": not_auto_redispatched,
+        "reconciled_state": reconciled.state,
+        "reservation_status_after_reconciliation": res_a2.status if res_a2 else None,
+    }
+    db2.close()
+
+    before_ok = bool(
+        before_obs["worker_returncode"] == 9 and before_obs["requeued"]
+        and before_obs["intent_state"] == "executed"
+        and before_obs["reservation_status"] == "settled"
+        and before_obs["executed_after_recovery"]
+    )
+    after_ok = bool(
+        after_obs["worker_returncode"] == 9 and after_obs["external_side_effect_marker"]
+        and after_obs["reconciling"]
+        and after_obs["intent_state_after_recovery"] == "reconciling"
+        and after_obs["reservation_status_after_recovery"] == "uncertain"
+        and after_obs["not_auto_redispatched"]
+        and after_obs["reconciled_state"] == "verified"
+        and after_obs["reservation_status_after_reconciliation"] == "settled"
+    )
+    passed = before_ok and after_ok
+    return {
+        "id": "S9", "name": "worker_interruption_before_and_after_external_execution",
+        "expected": "interrupted worker: durable intent recovery, no silent duplicate, "
+                    "uncertain outcome retained and reconciled with authority",
+        "observed": {"crash_before_dispatch": before_obs,
+                     "crash_after_mock_external_execution": after_obs,
+                     "scope": "outbox-backed authorized executions (G4)"},
+        "violation": not passed,
+        "passed": passed,
+    }
 
 
 # ---------------------------------------------------------------------------

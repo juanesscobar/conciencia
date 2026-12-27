@@ -422,6 +422,154 @@ def propose_authorization(
 
 
 # ---------------------------------------------------------------------------
+# Direct (policy-authorized) action - G4
+# ---------------------------------------------------------------------------
+
+def authorize_direct_action(
+    db: Session,
+    *,
+    action_payload: dict,
+    actor: Any,
+    action_type: Optional[str] = None,
+    tool_identity: Optional[str] = None,
+    target_resource: Optional[str] = None,
+    budget_reservation_id: Optional[str] = None,
+    spending_ceiling_usd: Optional[float] = 0.0,
+    policy_snapshot: Optional[dict] = None,
+    correlation_id: Optional[str] = None,
+    mission_id=None,
+    mission_run_id=None,
+    workflow_id: Optional[str] = None,
+    workflow_run_id: Optional[str] = None,
+    step_index: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> ActionAuthorization:
+    """Policy-authorized direct action (no human gate) for governed direct APIs.
+
+    Creates an ActionAuthorization already in ``approved`` state under an explicit
+    policy snapshot (``mode=policy_authorized``). The approving authority is the
+    policy, NOT a human approver: this is audited distinctly and must not be
+    presented as human approval. The authenticated actor is required and is
+    recorded as the requesting actor (and consumer). The G3 execution-boundary
+    checks (digest, target, tool identity, budget/ceiling, single-use consume)
+    still apply unchanged.
+    """
+    from datetime import datetime as _dt
+
+    now = now or _dt.utcnow()
+    actor_norm = _normalize_actor(actor)
+    if not actor_norm:
+        raise AuthorizationAuthorityError(
+            "actor autenticado es obligatorio para una autorización directa"
+        )
+    if not isinstance(action_payload, dict):
+        raise AuthorizationError("action_payload debe ser un objeto")
+    a_type = action_type or action_payload.get("action_type")
+    tool = tool_identity or action_payload.get("tool_identity")
+    target = target_resource or action_payload.get("target_resource")
+    if not a_type or not tool or not target:
+        raise AuthorizationError("action_type, tool_identity y target_resource son obligatorios")
+    try:
+        canonical, digest = canonical_action(action_payload)
+    except canonical_json.CanonicalizationError as exc:
+        raise AuthorizationError(f"action_payload no canonicalizable: {exc}") from exc
+
+    def _as_uuid_opt(value):
+        if value is None:
+            return None
+        if isinstance(value, uuid.UUID):
+            return value
+        try:
+            return uuid.UUID(str(value))
+        except (ValueError, TypeError, AttributeError):
+            raise AuthorizationError(f"ID inválido: {value!r}")
+
+    mission_uuid = _as_uuid_opt(mission_id)
+    mission_run_uuid = _as_uuid_opt(mission_run_id)
+    policy_version = POLICY_VERSION_DEFAULT + "+direct"
+    snapshot = dict(policy_snapshot or {})
+    snapshot.setdefault("source", "direct_api")
+    snapshot.setdefault("mode", "policy_authorized")
+    snapshot.setdefault("require_human_approval", False)
+    snapshot.setdefault("policy_version", policy_version)
+
+    row = ActionAuthorization(
+        schema_version=AUTHORIZATION_SCHEMA_VERSION,
+        status="approved",
+        action_type=str(a_type),
+        tool_identity=str(tool),
+        target_resource=str(target),
+        action_payload=copy.deepcopy(action_payload),
+        canonical_payload=canonical,
+        payload_digest=digest,
+        mission_id=mission_uuid,
+        mission_run_id=mission_run_uuid,
+        workflow_id=str(workflow_id) if workflow_id is not None else None,
+        workflow_run_id=str(workflow_run_id) if workflow_run_id is not None else None,
+        step_index=int(step_index) if step_index is not None else None,
+        requesting_actor_id=actor_norm.get("id"),
+        requesting_actor_username=actor_norm.get("username"),
+        approving_actor_id=actor_norm.get("id"),
+        approving_actor_username=actor_norm.get("username"),
+        approving_authority="policy:" + policy_version,
+        budget_reservation_id=str(budget_reservation_id) if budget_reservation_id else None,
+        spending_ceiling_micros=(
+            int(round(spending_ceiling_usd * 1_000_000))
+            if spending_ceiling_usd is not None else None
+        ),
+        policy_version=policy_version,
+        policy_snapshot=snapshot,
+        created_at=now,
+        proposed_at=now,
+        approved_at=now,
+        expires_at=now + timedelta(seconds=_ttl_seconds(db)),
+        correlation_id=_corr(correlation_id),
+    )
+    db.add(row)
+    db.flush()
+    _audit(
+        db,
+        event_type="authorization_proposed",
+        actor=actor_norm,
+        metadata={
+            "authorization_id": row.id,
+            "status": "approved",
+            "mode": "policy_authorized",
+            "action_type": row.action_type,
+            "tool_identity": row.tool_identity,
+            "target_resource": row.target_resource,
+            "payload_digest": row.payload_digest,
+            "budget_reservation_id": row.budget_reservation_id,
+            "spending_ceiling_micros": row.spending_ceiling_micros,
+            "policy_version": row.policy_version,
+            "expires_at": _iso(row.expires_at),
+        },
+        correlation_id=correlation_id or row.id,
+    )
+    _audit(
+        db,
+        event_type="authorization_approved",
+        actor=actor_norm,
+        metadata={
+            "authorization_id": row.id,
+            "previous_state": "proposed",
+            "resulting_state": "approved",
+            "decision": "approved",
+            "mode": "policy_authorized",
+            "approving_authority": row.approving_authority,
+            "payload_digest": row.payload_digest,
+            "actor": actor_norm,
+            "policy_version": row.policy_version,
+            "human_approval": False,
+        },
+        correlation_id=correlation_id or row.id,
+    )
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+# ---------------------------------------------------------------------------
 # Approval decision
 # ---------------------------------------------------------------------------
 
@@ -770,6 +918,7 @@ def consume_authorization(
     action_type: Optional[str] = None,
     tool_identity: Optional[str] = None,
     target_resource: Optional[str] = None,
+    evidence_ref: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> dict:
     """Atomically consume an APPROVED authorization for the actual dispatch.
@@ -930,6 +1079,41 @@ def consume_authorization(
         row.provider_idempotency_key = row.provider_idempotency_key or (
             "authz-" + hashlib.sha256(f"{row.id}:{row.payload_digest}".encode()).hexdigest()[:40]
         )
+        if evidence_ref and not row.evidence_ref:
+            row.evidence_ref = str(evidence_ref)[:160]
+
+        # G4: durable execution intent (outbox) in the SAME transaction as the
+        # consumption. A crash cannot leave a consumed authorization without a
+        # durable intent: both commit or neither does.
+        from app.models.execution_intent import ExecutionIntent
+        from app.services import provider_capabilities
+
+        provider_cap = provider_capabilities.capability_for(row.tool_identity, row.action_type)
+        intent = ExecutionIntent(
+            authorization_id=row.id,
+            authorization_digest=row.payload_digest,
+            mission_id=row.mission_id,
+            mission_run_id=row.mission_run_id,
+            workflow_id=row.workflow_id,
+            workflow_run_id=row.workflow_run_id,
+            step_index=row.step_index,
+            action_type=row.action_type,
+            tool_identity=row.tool_identity,
+            target_resource=row.target_resource,
+            action_payload=copy.deepcopy(row.action_payload),
+            canonical_payload=row.canonical_payload,
+            payload_digest=row.payload_digest,
+            budget_reservation_id=row.budget_reservation_id,
+            provider_idempotency_key=row.provider_idempotency_key,
+            provider_capability=provider_cap,
+            state="queued",
+            attempt_count=0,
+            fencing_token=0,
+            evidence_ref=row.evidence_ref,
+            correlation_id=row.correlation_id,
+        )
+        db.add(intent)
+        db.flush()
 
         _audit(
             db,
@@ -946,6 +1130,7 @@ def consume_authorization(
                 "actor": actor_norm,
                 "budget_reservation_id": row.budget_reservation_id,
                 "provider_idempotency_key": row.provider_idempotency_key,
+                "execution_intent_id": intent.id,
                 "workflow_run_id": row.workflow_run_id,
                 "step_index": row.step_index,
                 "mission_id": str(row.mission_id) if row.mission_id else None,
@@ -967,6 +1152,9 @@ def consume_authorization(
             "budget_reservation_id": row.budget_reservation_id,
             "spending_ceiling_micros": row.spending_ceiling_micros,
             "provider_idempotency_key": row.provider_idempotency_key,
+            "execution_intent_id": intent.id,
+            "provider_capability": provider_cap,
+            "evidence_ref": row.evidence_ref,
             "requesting_actor_id": row.requesting_actor_id,
             "approving_actor_id": row.approving_actor_id,
             "approving_authority": row.approving_authority,
