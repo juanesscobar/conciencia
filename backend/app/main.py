@@ -16,6 +16,10 @@ from app.routers import audit as audit_router
 from app.routers import workflows as workflows_router
 from app.modules.jobscout.router import router as jobscout_router
 from app.modules.leadhunter.router import router as leadhunter_router, intake_router as leadhunter_intake_router
+from app.modules.cia.router import router as cia_router
+from app.routers.commercial import router as commercial_router
+from app.routers.tracking import router as tracking_router
+from app.routers.action_center import router as action_center_router
 from app.modules.leadhunter.scheduler import start_scheduler, stop_scheduler
 from app.modules.whatsapp.router import router as whatsapp_router
 from app.modules.email.router import router as email_router
@@ -96,6 +100,7 @@ app.include_router(workflows_router.router)
 app.include_router(jobscout_router)
 app.include_router(leadhunter_router)
 app.include_router(leadhunter_intake_router)
+app.include_router(cia_router)
 app.include_router(whatsapp_router)
 app.include_router(email_router)
 app.include_router(mcp_router)
@@ -112,6 +117,9 @@ app.include_router(harnesses_router)
 app.include_router(signals_router)
 app.include_router(webmcp_router)
 app.include_router(economics_router)
+app.include_router(commercial_router)
+app.include_router(tracking_router)
+app.include_router(action_center_router)
 
 
 @app.middleware("http")

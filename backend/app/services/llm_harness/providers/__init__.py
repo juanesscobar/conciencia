@@ -6,6 +6,7 @@ from .anthropic import AnthropicAdapter
 from .google import GoogleAdapter
 from .ollama import OllamaAdapter
 from .openrouter import OpenRouterAdapter
+from .nebius import NebiusAdapter
 
 __all__ = [
     "DeepSeekAdapter",
@@ -14,4 +15,5 @@ __all__ = [
     "GoogleAdapter",
     "OllamaAdapter",
     "OpenRouterAdapter",
+    "NebiusAdapter",
 ]

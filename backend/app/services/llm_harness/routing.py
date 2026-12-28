@@ -116,6 +116,7 @@ def _route_by_latency(
         "google": "gemini-2.0-flash",
         "ollama": "llama3.2",
         "openrouter": "deepseek/deepseek-chat",
+        "nebius": "nvidia/Nemotron-3_5-Lightning",
     }
 
     for provider_name in providers:
@@ -146,9 +147,10 @@ def _route_by_quality(
         "deepseek": "deepseek-chat",
         "openrouter": "anthropic/claude-sonnet-4",
         "ollama": "llama3.1",
+        "nebius": "nvidia/Nemotron-3-Ultra-550b-a55b",
     }
 
-    for provider_name in ["anthropic", "openai", "google", "deepseek", "openrouter", "ollama"]:
+    for provider_name in ["anthropic", "openai", "google", "deepseek", "openrouter", "nebius", "ollama"]:
         if provider_name in providers:
             fallback = [p for p in providers if p != provider_name]
             return HarnessConfig(
@@ -181,9 +183,10 @@ def _route_balanced(
             "google": "gemini-2.0-flash",
             "openrouter": "deepseek/deepseek-chat",
             "ollama": "llama3.2",
+            "nebius": "nvidia/Nemotron-3_5-Lightning",
         }
 
-        for provider_name in ["deepseek", "openai", "google", "anthropic", "openrouter", "ollama"]:
+        for provider_name in ["deepseek", "openai", "google", "anthropic", "openrouter", "nebius", "ollama"]:
             if provider_name in providers:
                 fallback = [p for p in providers if p != provider_name]
                 return HarnessConfig(

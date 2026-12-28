@@ -43,8 +43,8 @@ class MissionResponse(BaseModel):
     objective: str
     type: str
     status: str
-    project_id: Optional[str] = None
-    requester_id: Optional[str] = None
+    project_id: Optional[uuid.UUID] = None
+    requester_id: Optional[uuid.UUID] = None
     context_pack_id: Optional[str] = None
     workflow_id: Optional[str] = None
     team_id: Optional[str] = None

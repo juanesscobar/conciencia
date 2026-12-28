@@ -14,11 +14,14 @@ const navigation = [
   {
     section: 'OPERATE',
     items: [
+      { name: 'Overview', href: '/overview', icon: '◉' },
       { name: 'Mission Control', href: '/', icon: '◉' },
       { name: 'Missions', href: '/projects', icon: '▣' },
       { name: 'Tasks', href: '/tasks', icon: '☑' },
       { name: 'Approvals', href: '/approvals', icon: '⚠' },
+      { name: 'Action Center', href: '/action-center', icon: '⚡' },
       { name: 'Leads', href: '/leads', icon: '◎' },
+      { name: 'CIA', href: '/cia', icon: '◈' },
       { name: 'Email', href: '/email', icon: '✉' },
       { name: 'Reports', href: '/reports', icon: '▤' },
     ],
