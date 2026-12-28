@@ -1,21 +1,32 @@
 """Endpoints CRUD de leads + pipeline actions + import CSV + intake webhook."""
 
 import csv
+import hashlib
+import hmac
 import io
+import os
+import uuid
+from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, Response
+from pydantic import BaseModel, ValidationError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models.commercial_opportunity import CommercialOpportunity
+from app.models.tracking_event import TrackingEvent
 from app.services.auth import get_current_user
 
-from ..models import Lead, LeadStatus, LeadEvent
+from ..models import Lead, LeadStatus, LeadEvent, LeadIntakeRateLimit
 from ..schemas import (
     LeadCreate,
     LeadUpdate,
     LeadIntake,
+    LeadIntakeReceipt,
     LeadResponse,
     LeadEventResponse,
     ActionRequest,
@@ -199,33 +210,245 @@ def create_lead(req: LeadCreate, db: Session = Depends(get_db)):
     return _to_response(lead, db=db)
 
 
-@intake_router.post("/intake", response_model=LeadResponse, status_code=201)
-def intake_lead(req: LeadIntake, db: Session = Depends(get_db)):
-    """Webhook público: captura leads desde landings/formularios (ej: conciencia-software)."""
+# ================== SECURED PUBLIC INTAKE (V2.4) ==================
+
+def _authorize_intake(request: Request) -> None:
+    """Scoped server-to-server token (X-Intake-Token or Authorization: Bearer)."""
+    expected = (os.getenv("LEADS_INTAKE_TOKEN") or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="intake_auth_unconfigured")
+    provided = (request.headers.get("x-intake-token") or "").strip()
+    if not provided:
+        auth = request.headers.get("authorization") or ""
+        if auth.lower().startswith("bearer "):
+            provided = auth[7:].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="invalid_intake_token")
+
+
+def _consent_given(req: LeadIntake) -> bool:
+    if req.consent is True:
+        return True
+    md = req.metadata or {}
+    return md.get("consent") is True
+
+
+def _intake_rate_limit_per_min() -> int:
+    raw = (os.getenv("LEADS_INTAKE_RATE_LIMIT_PER_MIN") or "20").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 20
+
+
+def _enforce_intake_rate(db: Session, request: Request) -> None:
+    """Durable fixed-window rate limit shared across instances (DB upsert)."""
+    limit = _intake_rate_limit_per_min()
+    fwd = request.headers.get("x-forwarded-for") or ""
+    ip = fwd.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+    key = hashlib.sha256(f"intake:{ip}".encode("utf-8")).hexdigest()[:32]
+    window = datetime.utcnow().replace(second=0, microsecond=0)
+    bind = db.get_bind()
+    dialect = bind.dialect.name if bind is not None else ""
+
+    if dialect == "postgresql":
+        stmt = pg_insert(LeadIntakeRateLimit).values(key=key, window_start=window, count=1)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[LeadIntakeRateLimit.key, LeadIntakeRateLimit.window_start],
+            set_={"count": LeadIntakeRateLimit.count + 1},
+        ).returning(LeadIntakeRateLimit.count)
+        count = db.execute(stmt).scalar_one()
+    elif dialect == "sqlite":
+        stmt = sqlite_insert(LeadIntakeRateLimit).values(key=key, window_start=window, count=1)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[LeadIntakeRateLimit.key, LeadIntakeRateLimit.window_start],
+            set_={"count": LeadIntakeRateLimit.count + 1},
+        )
+        db.execute(stmt)
+        row = (
+            db.query(LeadIntakeRateLimit)
+            .filter(LeadIntakeRateLimit.key == key, LeadIntakeRateLimit.window_start == window)
+            .first()
+        )
+        count = row.count if row else 0
+    else:
+        row = (
+            db.query(LeadIntakeRateLimit)
+            .filter(LeadIntakeRateLimit.key == key, LeadIntakeRateLimit.window_start == window)
+            .with_for_update()
+            .first()
+        )
+        if row is None:
+            row = LeadIntakeRateLimit(key=key, window_start=window, count=0)
+            db.add(row)
+            db.flush()
+        row.count += 1
+        count = row.count
+
+    if count > limit:
+        raise HTTPException(
+            status_code=429,
+            detail="rate_limited",
+            headers={"Retry-After": "60"},
+        )
+
+
+@intake_router.post("/intake", response_model=LeadIntakeReceipt, status_code=201)
+async def intake_lead(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Authenticated server-to-server webhook for lead capture (V2.4 hardening).
+
+    - Scoped service token (X-Intake-Token or Authorization: Bearer)
+    - Mandatory consent (top-level or metadata.consent)
+    - Validated/normalized payload with length limits
+    - Durable multi-instance rate limit (DB window bucket)
+    - Transactional idempotency + duplicate receipt
+    - Lead + CommercialOpportunity created in one transaction
+    - Minimal public receipt (no PII)
+    """
+    _authorize_intake(request)
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="invalid_body")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="invalid_body")
+
+    try:
+        req = LeadIntake.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="invalid_payload")
+
+    if not _consent_given(req):
+        raise HTTPException(status_code=422, detail="consent_required")
+
+    _enforce_intake_rate(db, request)
+
+    idem = req.idempotency_key or uuid.uuid4().hex
+    existing = db.query(Lead).filter(Lead.idempotency_key == idem).first()
+    if existing:
+        db.commit()  # persist the rate-limit increment
+        opp = db.query(CommercialOpportunity).filter(CommercialOpportunity.lead_id == existing.id).first()
+        response.status_code = 200
+        return LeadIntakeReceipt(
+            id=existing.id,
+            receipt_id=existing.id,
+            status=existing.status.value if hasattr(existing.status, "value") else str(existing.status),
+            duplicate=True,
+            opportunity_id=opp.id if opp else None,
+        )
+
+    meta = dict(req.metadata or {})
+    attribution = dict(req.attribution or {})
+    if attribution:
+        meta["attribution"] = attribution
+    if req.locale:
+        meta["locale"] = req.locale
+    if req.landing:
+        meta["landing"] = req.landing
+    if req.need:
+        meta["need"] = req.need
+    meta["consent"] = True
+    meta["idempotency_key"] = idem
+    meta.setdefault("channel", "conciencia-web")
+    source = str(meta.get("source") or "conciencia")
+
     lead = Lead(
-        company=req.company.strip(),
+        company=req.company,
         contact_name=req.contact_name,
-        email=req.email,
+        email=str(req.email) if req.email else None,
         phone=req.phone,
         website=req.website,
-        source="conciencia" if not req.metadata or req.metadata.get("source") is None else req.metadata["source"],
+        source=source,
         industry=req.industry,
         segment=req.segment,
         region=req.region,
         status=LeadStatus.NEW,
         notes=req.notes,
-        meta=req.metadata,
+        meta=meta,
+        idempotency_key=idem,
+        consent=True,
     )
-    if req.metadata and req.metadata.get("source"):
-        lead.source = req.metadata["source"]
+    apply_normalization(lead)
     _recompute_score(lead)
-    db.add(lead)
-    db.flush()
-    db.add(add_event(db, lead.id, "created", "Lead capturado por webhook (landing/formulario)"))
-    db.commit()
+
+    now_iso = datetime.utcnow().isoformat()
+    opportunity = CommercialOpportunity(
+        internal_code="OPP-" + uuid.uuid4().hex[:8].upper(),
+        client_ref=(req.company or "")[:240] or None,
+        contact_name=req.contact_name,
+        phone=req.phone,
+        email=lead.email,
+        business_unit="CONCIENCIA",
+        product_service=((req.need or req.industry or "")[:240]) or None,
+        source=source,
+        record_type="sales_opportunity",
+        stage="NEW_INQUIRY",
+        verification_level="OWNER_DECLARED",
+        attribution=attribution or {"status": "UNKNOWN"},
+        evidence=[{"type": "lead_intake", "at": now_iso}],
+        notes=req.notes,
+        stage_history=[{"stage": "NEW_INQUIRY", "at": now_iso}],
+    )
+
+    try:
+        db.add(lead)
+        db.flush()
+        opportunity.lead_id = lead.id
+        db.add(opportunity)
+        db.flush()
+        db.add(add_event(db, lead.id, "created", "Lead capturado por webhook autenticado (landing/formulario)"))
+        db.add(TrackingEvent(
+            event_id=f"lead_created:{lead.id}",
+            type="lead_created",
+            ref=opportunity.id,
+            lead_id=lead.id,
+            value=None,
+            currency=None,
+            consent_advertising=bool((req.metadata or {}).get("consent_advertising") is True),
+            occurred_at=now_iso,
+            metadata_json={
+                "source": source,
+                "landing": req.landing,
+                "locale": req.locale,
+                "need": req.need,
+                "attribution": attribution,
+                "opportunity_id": opportunity.id,
+            },
+            is_test=False,
+            source="lead_intake",
+            raw={"landing": req.landing, "locale": req.locale, "need": req.need},
+        ))
+        db.commit()
+    except IntegrityError:
+        # Concurrent duplicate with the same idempotency key: return the existing receipt.
+        db.rollback()
+        existing = db.query(Lead).filter(Lead.idempotency_key == idem).first()
+        if existing:
+            opp = db.query(CommercialOpportunity).filter(CommercialOpportunity.lead_id == existing.id).first()
+            response.status_code = 200
+            return LeadIntakeReceipt(
+                id=existing.id,
+                receipt_id=existing.id,
+                status=existing.status.value if hasattr(existing.status, "value") else str(existing.status),
+                duplicate=True,
+                opportunity_id=opp.id if opp else None,
+            )
+        raise HTTPException(status_code=409, detail="duplicate_conflict")
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="intake_unavailable")
+
     db.refresh(lead)
+    db.refresh(opportunity)
     _invalidate_search_cache()
-    return _to_response(lead, db=db)
+    return LeadIntakeReceipt(
+        id=lead.id,
+        receipt_id=lead.id,
+        status="new",
+        duplicate=False,
+        opportunity_id=opportunity.id,
+    )
 
 
 @router.get("/{lead_id}", response_model=LeadResponse)
