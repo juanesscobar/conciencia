@@ -154,3 +154,33 @@ def test_persistence_failure_returns_503_without_success(client, monkeypatch):
     assert body.get("detail") == "intake_unavailable"
 
 
+def test_tracking_event_created_once_with_opportunity_correlation(client, db):
+    from app.models.tracking_event import TrackingEvent
+
+    p = _payload(
+        idempotency_key="qa-track-0001",
+        email="qa-track@qa-intake.conciencia.software",
+    )
+    r1 = _post(client, p)
+    assert r1.status_code == 201
+    body = r1.json()
+
+    ev = db.query(TrackingEvent).filter(
+        TrackingEvent.event_id == f"lead_created:{body['id']}"
+    ).first()
+    assert ev is not None
+    assert ev.type == "lead_created"
+    assert ev.lead_id == body["id"]
+    assert ev.ref == body["opportunity_id"]
+    assert (ev.metadata_json or {}).get("opportunity_id") == body["opportunity_id"]
+    assert (ev.metadata_json or {}).get("landing") == "/crecer"
+    assert (ev.metadata_json or {}).get("locale") == "es"
+    assert ev.consent_advertising is False
+
+    # Duplicate request must not create a second tracking event.
+    r2 = _post(client, p)
+    assert r2.status_code == 200
+    count = db.query(TrackingEvent).filter(TrackingEvent.lead_id == body["id"]).count()
+    assert count == 1
+
+

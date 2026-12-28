@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.commercial_opportunity import CommercialOpportunity
+from app.models.tracking_event import TrackingEvent
 from app.services.auth import get_current_user
 
 from ..models import Lead, LeadStatus, LeadEvent, LeadIntakeRateLimit
@@ -395,7 +396,29 @@ async def intake_lead(request: Request, response: Response, db: Session = Depend
         db.flush()
         opportunity.lead_id = lead.id
         db.add(opportunity)
+        db.flush()
         db.add(add_event(db, lead.id, "created", "Lead capturado por webhook autenticado (landing/formulario)"))
+        db.add(TrackingEvent(
+            event_id=f"lead_created:{lead.id}",
+            type="lead_created",
+            ref=opportunity.id,
+            lead_id=lead.id,
+            value=None,
+            currency=None,
+            consent_advertising=bool((req.metadata or {}).get("consent_advertising") is True),
+            occurred_at=now_iso,
+            metadata_json={
+                "source": source,
+                "landing": req.landing,
+                "locale": req.locale,
+                "need": req.need,
+                "attribution": attribution,
+                "opportunity_id": opportunity.id,
+            },
+            is_test=False,
+            source="lead_intake",
+            raw={"landing": req.landing, "locale": req.locale, "need": req.need},
+        ))
         db.commit()
     except IntegrityError:
         # Concurrent duplicate with the same idempotency key: return the existing receipt.
