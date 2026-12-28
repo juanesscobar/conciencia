@@ -11,6 +11,7 @@ from .providers import (
     GoogleAdapter,
     OllamaAdapter,
     OpenRouterAdapter,
+    NebiusAdapter,
 )
 from .cost_tracker import CostTracker
 
@@ -23,6 +24,7 @@ PROVIDER_REGISTRY: Dict[str, ProviderAdapter] = {
     "google": GoogleAdapter(),
     "ollama": OllamaAdapter(),
     "openrouter": OpenRouterAdapter(),
+    "nebius": NebiusAdapter(),
 }
 
 
@@ -115,7 +117,11 @@ def run_with_harness(
                     result.retries = total_retries
 
                 if token_stats:
-                    result.metadata["token_stats"] = token_stats
+                    metadata = getattr(result, "metadata", None)
+                    if not isinstance(metadata, dict):
+                        metadata = {}
+                        result.metadata = metadata
+                    metadata["token_stats"] = token_stats
 
                 log.info(
                     f"Harness success: provider={result.provider}, model={result.model}, "

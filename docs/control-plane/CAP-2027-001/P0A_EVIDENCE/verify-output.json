@@ -1,0 +1,20 @@
+{
+  "mission": "CP-002 / CAP-2027-001",
+  "phase": "P0-A post-migration verification",
+  "date_utc": "2026-12-25",
+  "preflight": {
+    "pinned_commit": "8b235c8ad376d4b4f2f20dafc0583c4b9f71c7c6",
+    "pinned_diff_empty": true,
+    "deployed_app": {"repo_head": "1f4ebf8", "backend_image": "sha256:2991382474180d0590df3667326bf525556aa39e9df116cdbc2083f555de8f31", "image_created": "2026-12-23T20:20:32.274082175Z", "db_url": "postgresql://missioncontrol:***@db:5432/missioncontrol"},
+    "compatibility": "deployed CostRecord model has 9 fields; migration adds nullable columns/FKs/indexes only; no app code changed; entrypoint does not run alembic; post-migration API/CLI verified OK",
+    "schema_drift_matches_baseline": true,
+    "schema_fingerprint": {"columns": 445, "indexes": 82, "constraints": 71},
+    "backup": {"file": "mc-pre-p0a-20261225-2128.dump", "bytes": 486612, "sha256": "163e20bcb18e750f69836b4dfa0b7b33208dab90fa8149759369b941dfc089fc", "server_copy": "/opt/mission-control/backups/cp002-p0a-pre-20261225-2128.dump", "restore_verified": true, "restore_db": "mc_prod_verify_p0a", "restore_counts_identical": true}
+  },
+  "migration": {"stamp_revision": "cp002baseline", "upgrade_to": "cp002econ01", "sql_source": "alembic offline --sql from pinned commit"},
+  "api_regression": {"passed": 9, "total": 9, "all_ok": true,
+    "checks": ["health", "missions_list(0)", "costs_summary(8 / 0.012293)", "costs_records(5)", "economics(missions_count=0)", "agents(11)", "workflows/runs/pending(0)", "context-packs(0)", "audit(0)"]},
+  "cli": {"mission_list_count": 0, "status_missions": 0, "agents": 11, "leads": 2422},
+  "dashboard": {"app_root_http": 200, "index_bytes": 466, "asset_http": 200, "api_unauth_http": 403},
+  "backend_logs_errors": 0
+}

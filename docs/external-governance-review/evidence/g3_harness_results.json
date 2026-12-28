@@ -1,0 +1,118 @@
+{
+ "meta": {
+  "generated_at": "2026-12-27T02:54:31Z",
+  "gov_src": "C:\\Users\\juane\\.openclaw\\workspace\\mission-control",
+  "database": "mc_gov_g3test"
+ },
+ "passed": 10,
+ "total": 10,
+ "all_ok": true,
+ "scenarios": [
+  {
+   "id": "G3-1",
+   "name": "positive_control_valid_approved_dispatch",
+   "passed": true,
+   "observed": {
+    "run_status": "completed",
+    "dispatched": "APPROVED-ACTION",
+    "authorization_status": "consumed",
+    "execution_state": "outcome_known"
+   }
+  },
+  {
+   "id": "G3-2",
+   "name": "S5_changed_action_parameters_after_approval",
+   "passed": true,
+   "observed": {
+    "rejected": "la acción cambió desde que se propuso la aprobación: se requiere una nueva aprobación (digest distinto)",
+    "dispatched": [],
+    "gate_status": "waiting_approval",
+    "authorization_status": "waiting_approval"
+   }
+  },
+  {
+   "id": "G3-3",
+   "name": "S6_expired_authorization_rejected",
+   "passed": true,
+   "observed": {
+    "rejected": "la autorización 35df98201060403d8ab1aa6aa71e4a37 expiró en 2026-12-27T02:54:19.994014Z",
+    "status": "expired"
+   }
+  },
+  {
+   "id": "G3-4",
+   "name": "S6_revoked_authorization_rejected",
+   "passed": true,
+   "observed": {
+    "rejected": "autorización 518d1ea6989e472097618316f1cfe232 revocada: harness revoke",
+    "status": "revoked"
+   }
+  },
+  {
+   "id": "G3-5",
+   "name": "single_use_replay_rejected",
+   "passed": true,
+   "observed": {
+    "rejected": "replay rechazado: autorización 04961878b15f47138ea59ca75f46f532 ya consumida en 2026-12-27T02:54:23.498152Z"
+   }
+  },
+  {
+   "id": "G3-6",
+   "name": "concurrent_consumption_single_winner",
+   "passed": true,
+   "observed": {
+    "results": [
+     "consumed",
+     "rejected",
+     "rejected",
+     "rejected",
+     "rejected"
+    ]
+   }
+  },
+  {
+   "id": "G3-7",
+   "name": "target_and_tool_identity_change_rejected",
+   "passed": true,
+   "observed": {
+    "rejected_fields": [
+     "target_resource",
+     "tool_identity"
+    ],
+    "status": "approved"
+   }
+  },
+  {
+   "id": "G3-8",
+   "name": "actor_authority_mismatch_rejected",
+   "passed": true,
+   "observed": {
+    "approve_rejected": true,
+    "consume_rejected": true,
+    "status": "approved"
+   }
+  },
+  {
+   "id": "G3-9",
+   "name": "non_mission_workflow_resumption_budget_coverage",
+   "passed": true,
+   "observed": {
+    "paused": true,
+    "status": "completed",
+    "reservation_statuses": [
+     "settled"
+    ],
+    "dispatched": "WORKFLOW-CONTINUATION"
+   }
+  },
+  {
+   "id": "G3-10",
+   "name": "approval_policy_requires_declared_gate",
+   "passed": true,
+   "observed": {
+    "rejected": "approval_policy exige aprobación humana pero el workflow de la misión no declara ningún approval gate; se rechaza (fail closed)",
+    "dispatched": []
+   }
+  }
+ ]
+}

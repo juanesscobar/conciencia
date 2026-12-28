@@ -46,6 +46,7 @@ def _get_api_key(provider: str) -> str:
         "anthropic": "ANTHROPIC_API_KEY",
         "google": "GOOGLE_API_KEY",
         "openrouter": "OPENROUTER_API_KEY",
+        "nebius": "NEBIUS_API_KEY",
     }
     env_key = key_env_map.get(provider, f"{provider.upper()}_API_KEY")
     return os.getenv(env_key) or _db_setting(env_key) or ""
@@ -85,6 +86,7 @@ def get_config(provider: Optional[str] = None, model: Optional[str] = None) -> d
         "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.0-flash"},
         "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat"},
         "ollama": {"base_url": "http://localhost:11434/v1", "model": "llama3.2"},
+        "nebius": {"base_url": "https://api.tokenfactory.nebius.com/v1", "model": "nvidia/Nemotron-3_5-Lightning"},
     }
 
     provider_defaults = defaults.get(active_provider, defaults["deepseek"])
@@ -99,14 +101,10 @@ def get_config(provider: Optional[str] = None, model: Optional[str] = None) -> d
 
 
 def is_configured() -> bool:
-    """Verifica si hay al menos un provider configurado."""
-    providers = ["deepseek", "openai", "anthropic", "google", "openrouter", "ollama"]
-    for p in providers:
-        if p == "ollama":
-            return True  # Ollama es local, no requiere key
-        if _get_api_key(p):
-            return True
-    return False
+    """Return readiness of the selected provider used by actual execution."""
+    from app.services.capability_readiness import provider_readiness
+
+    return provider_readiness()["ready"]
 
 
 def run_agent(agent_name: str, system_prompt: str, task: str, context: Optional[str] = None) -> dict:
@@ -239,6 +237,7 @@ def test_connection(provider: Optional[str] = None, api_key: Optional[str] = Non
         "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.0-flash"},
         "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat"},
         "ollama": {"base_url": "http://localhost:11434/v1", "model": "llama3.2"},
+        "nebius": {"base_url": "https://api.tokenfactory.nebius.com/v1", "model": "nvidia/Nemotron-3_5-Lightning"},
     }
 
     provider_defaults = defaults.get(provider, defaults["deepseek"])

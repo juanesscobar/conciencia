@@ -1,0 +1,68 @@
+{
+ "reference": "node v26.13.0 independent JCS reference (ECMAScript JSON.stringify + UTF-16 key sort)",
+ "cases": 10,
+ "matched": 10,
+ "all_ok": true,
+ "results": [
+  {
+   "case": 0,
+   "python": "{}",
+   "reference": "{}",
+   "ok": true
+  },
+  {
+   "case": 1,
+   "python": "[]",
+   "reference": "[]",
+   "ok": true
+  },
+  {
+   "case": 2,
+   "python": "{\"a\":1,\"b\":2}",
+   "reference": "{\"a\":1,\"b\":2}",
+   "ok": true
+  },
+  {
+   "case": 3,
+   "python": "{\"a\":{\"x\":null,\"y\":true},\"b\":[1,2]}",
+   "reference": "{\"a\":{\"x\":null,\"y\":true},\"b\":[1,2]}",
+   "ok": true
+  },
+  {
+   "case": 4,
+   "python": "{\"numbers\":[333333333.3333333,1e+30,4.5,0.002,1e-27],\"string\":\"€$\\u000f\\nA'B\\\"\\\\\\\"/\"}",
+   "reference": "{\"numbers\":[333333333.3333333,1e+30,4.5,0.002,1e-27],\"string\":\"€$\\u000f\\nA'B\\\"\\\\\\\"/\"}",
+   "ok": true
+  },
+  {
+   "case": 5,
+   "python": "{\"😀\":2,\"\":1}",
+   "reference": "{\"😀\":2,\"\":1}",
+   "ok": true
+  },
+  {
+   "case": 6,
+   "python": "{\"a\":0,\"m\":1e+21,\"n\":1e-7,\"p\":0.000001,\"q\":10000000000000000,\"r\":2.5,\"z\":0.1}",
+   "reference": "{\"a\":0,\"m\":1e+21,\"n\":1e-7,\"p\":0.000001,\"q\":10000000000000000,\"r\":2.5,\"z\":0.1}",
+   "ok": true
+  },
+  {
+   "case": 7,
+   "python": "{\"esc\":\"\\b\\f\\n\\r\\t\\\"\\\\\",\"slash\":\"a/b\",\"unicode\":\"niño 中文\"}",
+   "reference": "{\"esc\":\"\\b\\f\\n\\r\\t\\\"\\\\\",\"slash\":\"a/b\",\"unicode\":\"niño 中文\"}",
+   "ok": true
+  },
+  {
+   "case": 8,
+   "python": "{\"nested\":{\"a\":[false,true,null],\"b\":[{\"a1\":2,\"a2\":1}]}}",
+   "reference": "{\"nested\":{\"a\":[false,true,null],\"b\":[{\"a1\":2,\"a2\":1}]}}",
+   "ok": true
+  },
+  {
+   "case": 9,
+   "python": "{\"big\":1234567890123,\"f\":4,\"neg\":-42,\"tiny\":5e-324}",
+   "reference": "{\"big\":1234567890123,\"f\":4,\"neg\":-42,\"tiny\":5e-324}",
+   "ok": true
+  }
+ ]
+}

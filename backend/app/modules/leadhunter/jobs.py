@@ -107,6 +107,15 @@ def _execute(db: Session, job_id: str) -> None:
 
     criteria = job.criteria or {}
     limit = criteria.get("limit")
+    filters = {
+        k: v
+        for k, v in {
+            "industry": criteria.get("industry"),
+            "segment": criteria.get("segment"),
+            "region": criteria.get("region"),
+        }.items()
+        if v
+    }
     try:
         sources = _source_names(criteria)
     except InvalidCriteriaError as e:
@@ -142,7 +151,7 @@ def _execute(db: Session, job_id: str) -> None:
         job.progress = "extracting"
         db.commit()
         try:
-            result = run_discovery(db, source=name, limit=limit, job_id=job.id)
+            result = run_discovery(db, source=name, limit=limit, job_id=job.id, filters=filters or None)
             r = result["results"][0] if result["results"] else {"status": "error", "error": "sin resultados"}
             total_added += r.get("added", 0)
             total_dupes += r.get("duplicates", 0)
@@ -207,8 +216,14 @@ def start_job(job_id: str) -> None:
     t.start()
 
 
-def create_job(db: Session, *, name: Optional[str], project_id: Optional[str], criteria: Optional[dict]) -> LeadHunterJob:
-    """Crea el job en estado pending y lo lanza."""
+def create_job(db: Session, *, name: Optional[str], project_id: Optional[str],
+               criteria: Optional[dict], start_thread: bool = True) -> LeadHunterJob:
+    """Crea el job en estado pending y (por defecto) lo lanza en su thread daemon.
+
+    start_thread=False permite ejecutar el job de forma sincrónica (tests de
+    `_execute` y runners que controlan el ciclo de vida del worker), sin dejar un
+    thread daemon compitiendo por la misma sesión/transacción.
+    """
     job = LeadHunterJob(
         id=str(uuid.uuid4()),
         name=name or "Prospeccion",
@@ -219,5 +234,6 @@ def create_job(db: Session, *, name: Optional[str], project_id: Optional[str], c
     db.add(job)
     db.commit()
     db.refresh(job)
-    start_job(job.id)
+    if start_thread:
+        start_job(job.id)
     return job

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import Enum as PyEnum
 
-from sqlalchemy import Column, String, Text, Integer, DateTime, JSON, Enum, ForeignKey
+from sqlalchemy import Column, String, Text, Integer, DateTime, JSON, Enum, Boolean, ForeignKey, Table
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -28,6 +28,9 @@ class Lead(Base):
 
     # Datos de contacto
     company = Column(String, nullable=False, index=True)
+    normalized_name = Column(String, nullable=True, index=True)  # dedupe v2: normalize_company()
+    normalized_domain = Column(String, nullable=True, index=True)  # dedupe v2: domain_of(website)
+    normalized_phone = Column(String, nullable=True, index=True)  # dedupe v2: norm_phone() (últimos 8 dígitos)
     contact_name = Column(String, nullable=True)
     email = Column(String, nullable=True, index=True)
     phone = Column(String, nullable=True)
@@ -45,6 +48,10 @@ class Lead(Base):
     notes = Column(Text, nullable=True)
     meta = Column(JSON, nullable=True)  # payload del webhook / respuestas de diagnóstico
     job_id = Column(String, nullable=True, index=True)  # job de prospección que lo creó
+
+    # V2.4 intake hardening (additive, nullable for backward compatibility)
+    idempotency_key = Column(String, nullable=True, unique=True, index=True)
+    consent = Column(Boolean, nullable=True)
 
     # Tracking
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -215,3 +222,67 @@ class LeadHunterJob(Base):
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
         }
+
+
+# Tabla asociativa: leads que pertenecen a cada lista guardada
+lead_list_members = Table(
+    "lead_list_members",
+    Base.metadata,
+    Column("list_id", String, ForeignKey("lead_lists.id", ondelete="CASCADE"), primary_key=True),
+    Column("lead_id", String, ForeignKey("leads.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class LeadList(Base):
+    """Lista guardada de leads (ej: "Distribuidoras Gran Asunción", "Seguimiento marzo")."""
+
+    __tablename__ = "lead_lists"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    leads = relationship("Lead", secondary=lead_list_members, lazy="selectin")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "lead_count": len(self.leads) if self.leads else 0,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class LeadSavedSearch(Base):
+    """Búsqueda guardada: snapshot de los filtros de la tabla de leads."""
+
+    __tablename__ = "lead_saved_searches"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    name = Column(String, nullable=False)
+    filters = Column(JSON, nullable=False, default=dict)  # {search, status, source, region, segment, industry, online, age_days, min_score, sort}
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "filters": self.filters or {},
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class LeadIntakeRateLimit(Base):
+    """Durable fixed-window rate-limit bucket for the secured intake (multi-instance).
+
+    Composite primary key (key, window_start) provides uniqueness across instances.
+    `key` is a SHA-256 digest of the client address (no raw IP stored).
+    """
+
+    __tablename__ = "lead_intake_rate_limits"
+
+    key = Column(String, primary_key=True)
+    window_start = Column(DateTime, primary_key=True)
+    count = Column(Integer, nullable=False, default=0)

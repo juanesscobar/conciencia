@@ -1,0 +1,83 @@
+{
+ "database": "mc_staging_cp002",
+ "checks": [
+  {
+   "name": "health",
+   "ok": true,
+   "detail": {
+    "status": 200,
+    "body": {
+     "status": "healthy"
+    }
+   }
+  },
+  {
+   "name": "missions_list",
+   "ok": true,
+   "detail": {
+    "status": 200,
+    "api_count": 25,
+    "db_count": 25
+   }
+  },
+  {
+   "name": "mission_detail",
+   "ok": true,
+   "detail": {
+    "status": 200,
+    "mission_id": "a3fa311f-f63b-476f-94f6-4e3fc041fee0"
+   }
+  },
+  {
+   "name": "costs_summary",
+   "ok": true,
+   "detail": {
+    "status": 200,
+    "api_records": 151,
+    "db_records": 151,
+    "api_total_usd": 1.006531,
+    "db_total_usd": 1.006531
+   }
+  },
+  {
+   "name": "economics",
+   "ok": true,
+   "detail": {
+    "status": 200,
+    "missions_count": 25,
+    "db_count": 25
+   }
+  },
+  {
+   "name": "costs_records_new_fields",
+   "ok": true,
+   "detail": {
+    "status": 200,
+    "sample_keys": [
+     "billing_period",
+     "completion_tokens",
+     "cost_kind",
+     "cost_usd",
+     "dedupe_hash",
+     "environment",
+     "id",
+     "import_batch",
+     "metadata",
+     "mission_id",
+     "model",
+     "project_id",
+     "prompt_tokens",
+     "provenance",
+     "provider",
+     "reconciliation_status",
+     "source",
+     "timestamp",
+     "total_tokens"
+    ]
+   }
+  }
+ ],
+ "passed": 6,
+ "total": 6,
+ "all_ok": true
+}
