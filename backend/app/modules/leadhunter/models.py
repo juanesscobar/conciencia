@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import Enum as PyEnum
 
-from sqlalchemy import Column, String, Text, Integer, DateTime, JSON, Enum, ForeignKey, Table
+from sqlalchemy import Column, String, Text, Integer, DateTime, JSON, Enum, Boolean, ForeignKey, Table
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -48,6 +48,10 @@ class Lead(Base):
     notes = Column(Text, nullable=True)
     meta = Column(JSON, nullable=True)  # payload del webhook / respuestas de diagnóstico
     job_id = Column(String, nullable=True, index=True)  # job de prospección que lo creó
+
+    # V2.4 intake hardening (additive, nullable for backward compatibility)
+    idempotency_key = Column(String, nullable=True, unique=True, index=True)
+    consent = Column(Boolean, nullable=True)
 
     # Tracking
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -268,3 +272,17 @@ class LeadSavedSearch(Base):
             "filters": self.filters or {},
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
+
+class LeadIntakeRateLimit(Base):
+    """Durable fixed-window rate-limit bucket for the secured intake (multi-instance).
+
+    Composite primary key (key, window_start) provides uniqueness across instances.
+    `key` is a SHA-256 digest of the client address (no raw IP stored).
+    """
+
+    __tablename__ = "lead_intake_rate_limits"
+
+    key = Column(String, primary_key=True)
+    window_start = Column(DateTime, primary_key=True)
+    count = Column(Integer, nullable=False, default=0)
