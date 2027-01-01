@@ -111,7 +111,7 @@ jobs:
           PY
           test ! -s doctor_empty.err || ! grep -q Traceback doctor_empty.err
 
-      - name: setup --local (twice: idempotency) from a path with spaces
+      - name: "setup --local (twice: idempotency) from a path with spaces"
         shell: bash
         run: |
           export CONCIENCIA_HOME="$RUNNER_TEMP/conciencia home with spaces"
