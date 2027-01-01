@@ -49,3 +49,12 @@ PYPI_TRUSTED_PUBLISHING_GUIDE, LAUNCH_ANNOUNCEMENT, WINDOWS_RETEST, QUICKSTART_L
 - Ordering: `0.6.1 < 0.7.0b1 < 0.7.0rc1 < 0.7.0`. Publishing `0.7.0b1` does NOT block publishing `0.7.0` later.
 - If beta is distributed: set `pyproject.version = 0.7.0b1`, `CLI_VERSION = 0.7.0b1`, update the version test, tag `v0.7.0b1`,
   and state "beta" in the release notes. Owner decision; not applied yet.
+
+## Release hardening applied to `publish.yml` (update3.3)
+
+- `PUBLISH_ENABLED == 'true'` is now an **effective condition** for `publish-pypi` and `github-release`
+  (in addition to tag/workflow_dispatch dry_run=false). Publication stays disabled by default.
+- New step **"Verify release tag matches package version"** (tag `vX.Y.Z` must equal pyproject version).
+- The build job now audits **wheel and sdist** (`audit_wheel.py *.whl *.tar.gz`).
+- New step **"Stage only distributable packages (wheel + sdist)"**: only `.whl`/`.tar.gz` go to `publish/`;
+  SBOM, checksums and provenance files are never staged for upload (`packages-dir: publish`).

@@ -37,3 +37,17 @@ Constraints: no merge/publish/deploy without owner approval; G1–G4 preserved; 
 
 ## Owner approvals needed
 merge PR #4 · PyPI publish · stacked Draft PR (manual until API fixed) · any Hub server work.
+
+## Progressive experience (update3.3)
+
+Local Free → Optional Account → Device Connect → Export/Import → Selective Sync → Scheduled Missions → AI Control Plane.
+
+| Step | Status | Notes |
+|---|---|---|
+| Local Free | ✅ | no account/telemetry/API key |
+| Optional Account | [D] | Hub identity phase (owner approval) |
+| Device Connect | [D] | H1 enrollment design |
+| Export/Import | ✅ **H0.1 implemented** | `workspace export` / `workspace import` (preview + `--apply`, secrets excluded) |
+| Selective Sync | [D] | H4 protocol (local fake transport first) |
+| Scheduled Missions | [D] | SCHEDULER_DESIGN.md slices S0–S2 |
+| AI Control Plane | [D] | ai.conciencia.software integration |

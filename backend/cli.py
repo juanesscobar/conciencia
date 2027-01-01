@@ -4859,6 +4859,62 @@ def workspace_recent_cmd(
         db.close()
 
 
+@workspace_app.command("export")
+def workspace_export_cmd(
+    out: Optional[str] = typer.Option(None, "--out", help="Archivo de salida JSON (sin --out imprime JSON)"),
+):
+    """Exporta un Workspace Manifest portable v1 (excluye secretos por construccion)."""
+    from app.services import workspace_manifest
+
+    db = _make_session()
+    try:
+        manifest = workspace_manifest.export_manifest(db, path=out)
+        if out:
+            payload = manifest["payload"]
+            console.print(f"[OK] manifest escrito: {out} (v{manifest['manifest_version']} · projects={len(payload['projects'])} · workspaces={len(payload['workspaces'])} · secrets_excluded={manifest['secrets_excluded']})")
+        else:
+            _json(manifest)
+    finally:
+        db.close()
+
+
+@workspace_app.command("import")
+def workspace_import_cmd(
+    file: str = typer.Argument(..., help="Archivo manifest JSON de `conciencia workspace export`"),
+    apply: bool = typer.Option(False, "--apply", help="Aplicar cambios (sin esto: solo preview)"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Importa un Workspace Manifest: preview por defecto; --apply aplica (nunca sobrescribe ajustes existentes)."""
+    from app.services import workspace_manifest
+
+    db = _make_session()
+    try:
+        try:
+            manifest = json.loads(Path(file).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            console.print(f"Error leyendo manifest: {exc}", style="red")
+            raise typer.Exit(1)
+        try:
+            result = workspace_manifest.import_manifest(db, manifest, apply=apply)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(result)
+            return
+        ws = result["workspaces"]
+        console.print(f"Workspaces: new={len(ws['new'])} existing={len(ws['existing'])} missing_path={len(ws['missing_path'])}")
+        console.print(f"Projects: new={len(result['projects']['new'])} existing={len(result['projects']['existing'])}")
+        console.print(f"Settings: new={len(result['settings']['new'])} existing={len(result['settings']['existing'])}")
+        console.print(f"Context packs: new={len(result['context_packs']['new'])} existing={len(result['context_packs']['existing'])}")
+        if apply:
+            console.print(f"[OK] applied: {result.get('created')}")
+        else:
+            console.print("Preview only. Aplicar con: conciencia workspace import <file> --apply")
+    finally:
+        db.close()
+
+
 @mcp_app.command("serve")
 def mcp_serve_cmd():
     """Servidor MCP local por STDIO (solo lectura; sin puertos, sin API keys, sin cuenta)."""
