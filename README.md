@@ -121,7 +121,26 @@ Then open `http://localhost:8080` (API docs: `http://localhost:8000/docs`).
 > PostgreSQL, Redis, nginx TLS certificates and strong secrets from `.env`
 > (see `.env.example`). It is not the quickstart path.
 
+### C. Install from PyPI — **pending publication** (not available yet)
+
+`conciencia-platform` is not on PyPI yet. Publication is pending owner approval
+(see `docs/releases/v0.6.1/PYPI_TRUSTED_PUBLISHING_GUIDE.md`). Once published:
+
+```bash
+python -m venv .venv && . .venv/bin/activate     # PowerShell: .venv\Scripts\Activate.ps1
+pip install conciencia-platform                  # core CLI (SQLite local profile)
+pip install "conciencia-platform[web]"           # + FastAPI API, PostgreSQL driver, Alembic
+pip install "conciencia-platform[agents]"        # + LangChain/OpenAI/Anthropic providers, numpy
+pip install "conciencia-platform[all]"           # + web, agents, worker, dev
+conciencia setup --local && conciencia doctor && conciencia demo
+```
+
 **Prefer local dev with hot reload?** See [Quickstart local](docs/DEVELOPMENT.md).
+
+> **SQLite vs PostgreSQL (honest limits):** the local profile uses SQLite for development and
+> simulation only. Concurrency guarantees (row locks, atomic budget reservations, outbox leases and
+> fencing) are verified on PostgreSQL (governance suites G1–G4) and are **not** claimed for SQLite.
+> Production/self-hosted setups must use PostgreSQL.
 
 > 🧪 No API keys? The LLM Harness runs in **simulated mode** and semantic search
 > uses deterministic simulated embeddings — explore the whole control plane

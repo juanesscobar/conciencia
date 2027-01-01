@@ -1,5 +1,10 @@
 # Validation Report — v0.6.1 (Release Validation & Distribution Readiness)
 
+> **UPDATE (final closure):** this report describes round 1. All open items were closed in round 2 —
+> see `FINAL_RELEASE_CLOSURE.md` (CI all green incl. `backend`, `frontend`, `docker-quickstart-smoke`,
+> `release-artifacts`; sdist audit; wheel built from sdist; root causes: conftest `mkdir(parents=True)`
+> and missing frontend ESLint config).
+
 Date: 2027-01-01 · Branch: `release/v0.6.1-developer-experience` (pushed) · Draft PR: https://github.com/juanesscobar/conciencia/pull/4 (base `v2-refactor`)
 
 ## 1. GitHub Actions (real CI)

@@ -7,8 +7,8 @@
 | **A — Baseline** | Inventory, reproduction, architecture, baseline tests | ✅ Done | `BASELINE.md` (484 passed / 4 skipped, 192.55 s) |
 | **B — Core DX** | Bootstrap, config/paths, SQLite, diagnostics, security | ✅ Done | `app/paths.py`, `app/db_bootstrap.py`, CLI `setup`/`doctor`/`health`/`status`; 24 tests; real run on Windows |
 | **C — First Mission** | Simulated mission end-to-end, persistence, approvals, traceability, costs | ✅ Done (SQLite, simulated) | `conciencia demo`: completed, 1 approval, `simulated_steps=2`, cost $0, audit events |
-| **D — Distribution** | Wheel, installers, Docker quickstart, deps, docs | 🟡 Mostly done | Wheel builds and installs clean (407 KB, `app*` included); installers + quickstart compose + README/CHANGELOG updated; **not published**; Docker not executed; Linux/macOS pending CI |
-| **E — Release Candidate** | Regression tests, cross-platform CI, evidence, release prep | 🟡 RC ready locally | 508 passed / 4 skipped / 0 failed; CI matrix prepared; evidence pack complete; no push / no publish |
+| **D — Distribution** | Wheel, installers, Docker quickstart, deps, docs | ✅ Closed (round 2) — see `FINAL_RELEASE_CLOSURE.md` | Wheel builds and installs clean (407 KB, `app*` included); installers + quickstart compose + README/CHANGELOG updated; **not published**; Docker not executed; Linux/macOS pending CI |
+| **E — Release Candidate** | Regression tests, cross-platform CI, evidence, release prep | ✅ Closed (round 2) — see `FINAL_RELEASE_CLOSURE.md` | 508 passed / 4 skipped / 0 failed; CI matrix prepared; evidence pack complete; no push / no publish |
 
 ## Acceptance metrics
 
