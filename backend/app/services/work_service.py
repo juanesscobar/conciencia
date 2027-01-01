@@ -503,7 +503,12 @@ def summarize_work(
             resolved.append(text)
         elif item.type.startswith("mission.failed") or item.type.startswith("run.failed") or "risk" in item.type:
             failures.append(text)
-        elif item.type.startswith("mission.") and not item.type.endswith(("completed", "failed")):
+        elif item.type.startswith("mission.") and not item.type.endswith(("completed", "failed", "cancelled")):
+            # A finished mission is history, not pending work: mission.created events of
+            # completed/cancelled missions must not be reported as pending (I03 finding).
+            status = (item.metadata or {}).get("status")
+            if status in {"completed", "cancelled"}:
+                continue
             pending.append(text)
         elif item.type.startswith("git.commit"):
             changes.append(text)
@@ -532,6 +537,21 @@ def summarize_work(
     coverage = "full" if (sources.get("git_commit") and sources.get("mission")) else "partial"
     if not items:
         coverage = "none"
+    coverage_scope = ("local workspace events only: git commits in the current directory + registered database records; "
+                      "not a full-disk or full-history scan")
+    # Deduplicate repeated lines (same milestone reported twice -> one entry)
+    def _uniq(values):
+        return list(dict.fromkeys(v for v in values if v))
+
+    accomplishments = _uniq(accomplishments)
+    changes = _uniq(changes)
+    decisions = _uniq(decisions)
+    tests = _uniq(tests)
+    deployments = _uniq(deployments)
+    failures = _uniq(failures)
+    resolved = _uniq(resolved)
+    docs = _uniq(docs)
+    pending = _uniq(pending)
 
     return {
         "period": {
@@ -539,6 +559,7 @@ def summarize_work(
             "until": until_dt.isoformat() if until_dt else None,
         },
         "coverage": coverage,
+        "coverage_scope": coverage_scope,
         "sources": dict(sources),
         "projects": sorted(set(project_names)),
         "major_accomplishments": accomplishments[:10],

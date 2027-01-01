@@ -78,6 +78,8 @@ connection_app = typer.Typer(help="Connections: inspeccionar sistemas externos."
 app.add_typer(leads_app, name="leads")
 app.add_typer(lead_app, name="lead")
 app.add_typer(project_app, name="project")
+workspace_app = typer.Typer(help="Workspace: roots autorizados, inventario, busqueda local y diagnostico (Intelligent Workspace P0).")
+app.add_typer(workspace_app, name="workspace")
 app.add_typer(work_app, name="work")
 app.add_typer(report_app, name="report")
 app.add_typer(connection_app, name="connection")
@@ -2479,6 +2481,17 @@ def approve(
                 raise typer.Exit(1)
             if step_index is None:
                 if len(pending) == 1:
+                    # Validate the approver identity BEFORE the interactive confirmation
+                    # prompt (fail closed; never ask "Approve?" for an unauthorized actor).
+                    actor_name = actor or os.getenv("CONCIENCIA_ACTOR")
+                    if not actor_name:
+                        console.print("Error: --actor (o CONCIENCIA_ACTOR) es requerido para aprobar/rechazar (identidad del aprobador)", style="red")
+                        raise typer.Exit(1)
+                    try:
+                        approval_service.actor_from_username(db, actor_name)
+                    except approval_service.AuthorizationError as e:
+                        console.print(f"Error: {e}", style="red")
+                        raise typer.Exit(1)
                     step_index = int(pending[0]["step_index"])
                     console.print("Mission")
                     console.print(mission.name)
@@ -2728,17 +2741,41 @@ def init_cmd(
         encoding="utf-8",
     )
 
+    registered = None
+    try:
+        from app.db_bootstrap import STATE_READY, schema_status
+        from app.services import workspace_registry
+
+        _db = _make_session()
+        try:
+            if schema_status(_db)["state"] == STATE_READY:
+                registered = workspace_registry.add_root(_db, root, label=root.name, kind="project")
+            else:
+                registered = {"error": "database not initialized; run: conciencia setup --local"}
+        finally:
+            _db.close()
+    except Exception as exc:  # noqa: BLE001 - init must not fail because of the registry
+        registered = {"error": f"{type(exc).__name__}: {exc}"}
+
     local_info = None
     if local:
         local_info = _init_local_sqlite(root, conf_dir)
 
     if json_out:
-        _json(dict(info, local_db=local_info) if local_info is not None else info)
+        payload = dict(info, workspace_root=registered)
+        if local_info is not None:
+            payload["local_db"] = local_info
+        _json(payload)
         return
     console.print(f"✅ Proyecto inicializado: [cyan]{root.name}[/cyan]")
     console.print(f"   Git: {info['git']} · Branch: {info['branch'] or '-'} · Remotes: {len(info['remotes'])}")
     console.print(f"   Stack: {', '.join(info['stack']) or 'no detectado'}")
     console.print(f"   Creado: {conf_dir}/project.yaml + context.md")
+    if isinstance(registered, dict) and registered.get("id"):
+        console.print(f"   Registered workspace root: [cyan]{registered['label']}[/cyan] ({registered['short_id']}) · project: {registered.get('project') or '-'}")
+        console.print("   Next: conciencia workspace scan")
+    elif isinstance(registered, dict) and registered.get("error"):
+        console.print(f"   Workspace root not registered: {registered['error']}", style="yellow")
     if local_info is not None:
         if local_info["ok"]:
             console.print(_t(
@@ -3068,6 +3105,43 @@ def demo_cmd(
         cost = run.cost_usd or {}
         simulated_steps = sum(1 for x in step_summary if x.get("simulated"))
 
+        # P0 #9: a completed mission must persist a verifiable deliverable, not an empty outcome.
+        deliverable_row = None
+        if run.status == "completed":
+            import hashlib as _hashlib
+            from app.models.deliverable import Deliverable, DeliverableStatus, DeliverableType
+
+            outcome = {
+                "summary": f"Simulated mission completed: {len(step_summary)} steps, {simulated_steps} simulated, 0 external calls",
+                "steps": step_summary,
+                "cost_usd": cost,
+                "simulated": True,
+                "verified": "simulated runtime (deterministic, self-reported)",
+            }
+            digest = _hashlib.sha256(json.dumps(outcome, sort_keys=True, default=str).encode()).hexdigest()
+            outcome["digest"] = "sha256:" + digest
+            mission.outcome = outcome
+            deliverable = Deliverable(
+                project_id=mission.project_id,
+                title=f"Demo report - {mission.name}"[:255],
+                description=f"Simulated mission deliverable (sha256:{digest})",
+                type=DeliverableType.REPORT,
+                status=DeliverableStatus.FINAL,
+                url=f"mission://{mission.id}",
+                external_id=digest[:16],
+                author_type="system",
+            )
+            db.add(deliverable)
+            db.flush()
+            ids = list(mission.evidence_ids or [])
+            if str(deliverable.id) not in ids:
+                ids.append(str(deliverable.id))
+            mission.evidence_ids = ids
+            db.commit()
+            db.refresh(mission)
+            deliverable_row = {"id": str(deliverable.id), "title": deliverable.title,
+                               "digest": "sha256:" + digest, "external_id": digest[:16]}
+
         summary = {
             "ok": run.status == "completed",
             "mission": {"id": str(mission.id), "ref": _mission_ref(mission), "name": mission.name,
@@ -3082,6 +3156,7 @@ def demo_cmd(
             "signals": signals,
             "evidence": evidence,
             "audit_events": audit_delta,
+            "deliverable": deliverable_row,
         }
 
         if json_out:
@@ -4453,6 +4528,256 @@ def economics_record_external(
     except ValueError as e:
         console.print(f"Error: {e}", style="red")
         raise typer.Exit(1)
+    finally:
+        db.close()
+
+
+
+# ---------------------------------------------------------------------------
+# Intelligent Workspace P0: authorized roots, inventory, local search, diagnosis
+# ---------------------------------------------------------------------------
+
+@workspace_app.command("add")
+def workspace_add_cmd(
+    path: str = typer.Argument(..., help="Carpeta a autorizar (no se escanea nada fuera de ella)"),
+    label: Optional[str] = typer.Option(None, "--label"),
+    kind: str = typer.Option("project", "--kind", help="project|folder"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Registra una carpeta autorizada y su proyecto (idempotente)."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            row = workspace_registry.add_root(db, path, label=label, kind=kind)
+        except ValueError as e:
+            if json_out:
+                _json({"error": str(e)})
+            else:
+                console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(row)
+            return
+        state = "already registered" if row.get("existing") else "registered"
+        console.print(f"[OK] workspace root {state}: [cyan]{row['label']}[/cyan] ({row['short_id']})")
+        console.print(f"   path: {row['path']}")
+        console.print(f"   project: {row.get('project') or '-'}")
+        console.print("Next: conciencia workspace scan")
+    finally:
+        db.close()
+
+
+@workspace_app.command("list")
+def workspace_list_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Lista los roots autorizados."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        rows = workspace_registry.list_roots(db)
+        if json_out:
+            _json(rows)
+            return
+        if not rows:
+            console.print("No workspace roots. Agrega una carpeta: conciencia workspace add <path>", style="yellow")
+            return
+        table = Table(title=f"Workspace roots ({len(rows)})")
+        for col in ("ID", "Label", "Path", "Kind", "Project", "Artifacts", "Last scan"):
+            table.add_column(col, style="cyan" if col == "Label" else None)
+        for r in rows:
+            table.add_row(r["short_id"], r["label"], r["path"], r["kind"], r.get("project") or "-",
+                          str(r["artifacts"]), str(r.get("last_scanned_at") or "-"))
+        console.print(table)
+    finally:
+        db.close()
+
+
+@workspace_app.command("remove")
+def workspace_remove_cmd(
+    ref: str = typer.Argument(..., help="ID corto, label o path del root"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Revoca un root autorizado y borra su indice derivado."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            res = workspace_registry.revoke_root(db, ref)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(res)
+            return
+        console.print(f"[OK] root revoked: {res['label']} (indexed removed: {res['indexed_removed']})")
+    finally:
+        db.close()
+
+
+@workspace_app.command("scan")
+def workspace_scan_cmd(
+    ref: Optional[str] = typer.Argument(None, help="Root a escanear; vacio = todos los roots activos"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Construye/actualiza el indice local (metadatos + excerpt acotado). No ejecuta codigo del proyecto."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        if ref:
+            root = workspace_registry.find_root(db, ref)
+            if root is None:
+                console.print(f"Error: workspace root not found: {ref}", style="red")
+                raise typer.Exit(1)
+            roots = [root]
+        else:
+            roots = db.query(workspace_registry.WorkspaceRoot).filter(
+                workspace_registry.WorkspaceRoot.active.is_(True)
+            ).all()
+        if not roots:
+            console.print("No workspace roots. Agrega una carpeta: conciencia workspace add <path>", style="yellow")
+            raise typer.Exit(1)
+        reports = []
+        for root in roots:
+            try:
+                stats = workspace_registry.scan_root(db, root)
+            except ValueError as e:
+                console.print(f"Error: {e}", style="red")
+                raise typer.Exit(1)
+            reports.append({"root": root.label, "path": root.path, **stats})
+        if json_out:
+            _json({"roots": reports})
+            return
+        for r in reports:
+            flags = " (truncated)" if r.get("truncated") else ""
+            console.print(f"[OK] scanned [cyan]{r['root']}[/cyan]: {r['files']} files, {r['bytes']} bytes, "
+                          f"{r['dirs']} dirs, {r['duration_ms']} ms{flags}")
+            console.print(f"     stack: {', '.join(r.get('stack', {}).get('stacks', [])) or '-'} | "
+                          f"excluded dirs/files: {r['skipped_excluded']} | secret-like skipped: {r['skipped_secret']}")
+        console.print("Next: conciencia workspace search <query>  |  conciencia workspace summary")
+    finally:
+        db.close()
+
+
+@workspace_app.command("search")
+def workspace_search_cmd(
+    query: str = typer.Argument(..., help="Texto a buscar (nombre de archivo o contenido indexado)"),
+    project: Optional[str] = typer.Option(None, "--project", help="Filtra por proyecto/root"),
+    root_ref: Optional[str] = typer.Option(None, "--root", help="Root especifico"),
+    limit: int = typer.Option(10, "--limit", "-n", min=1, max=50),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Busqueda lexical local sobre artifacts indexados de roots activos."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            res = workspace_registry.search(db, query, project=project, root_ref=root_ref, limit=limit)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(res)
+            return
+        console.print(f"Workspace search: '{res['query']}' ({res['count']} results, backend={res['backend']})")
+        if not res["results"]:
+            console.print("Sin coincidencias. Si el indice esta vacio: conciencia workspace scan", style="yellow")
+            return
+        for i, r in enumerate(res["results"], 1):
+            console.print(f"{i}. [cyan]{r['rel_path']}[/cyan]  ({r['category']}/{r['language'] or '-'}, {r['size']} bytes)")
+            console.print(f"   {r['uri']}")
+            if r["snippet"]:
+                console.print(f"   {r['snippet'][:160]}")
+    finally:
+        db.close()
+
+
+@workspace_app.command("doctor")
+def workspace_doctor_cmd(
+    ref: Optional[str] = typer.Argument(None, help="Root; vacio = todos"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Diagnostico determinista de los roots autorizados (no modificativo)."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            report = workspace_registry.workspace_doctor(db, ref)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(report)
+            return
+        console.print(f"[bold cyan]Workspace doctor[/bold cyan] · state: {report['state']}")
+        for item in report["roots"]:
+            console.print("")
+            console.print(f"Root [cyan]{item['root']['label']}[/cyan] ({item['root']['path']}) · {item['state']}")
+            table = Table()
+            table.add_column("Check", style="cyan")
+            table.add_column("State")
+            table.add_column("Detail")
+            for c in item["checks"]:
+                table.add_row(c["name"], c["state"], c["detail"])
+            console.print(table)
+        for step in report.get("next_steps", []):
+            console.print(f"Next: {step}")
+    finally:
+        db.close()
+
+
+@workspace_app.command("summary")
+def workspace_summary_cmd(
+    ref: Optional[str] = typer.Argument(None, help="Root; vacio = todos los roots activos"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Resumen con fuentes: separa hechos observados, inferencias y datos no disponibles."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            summary = workspace_registry.workspace_summary(db, ref)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(summary)
+            return
+        obs = summary["observed"]
+        console.print("[bold cyan]Workspace summary[/bold cyan]")
+        if not obs["roots"]:
+            console.print("No roots registrados. Next: conciencia workspace add <path>", style="yellow")
+        for r in obs["roots"]:
+            console.print("")
+            console.print(f"Root [cyan]{r['label']}[/cyan] {r['path']}")
+            console.print(f"  artifacts indexed: {r['indexed_artifacts']} · last scan: {r['last_scanned_at'] or '-'}")
+            if r["git"]:
+                g = r["git"]
+                console.print(f"  git: branch {g['branch']} @ {g['head']} · dirty={g['dirty_files']} · last: {g['last_commit_subject'] or '-'}")
+            console.print(f"  stacks: {', '.join(r['stacks']) or '-'}")
+        console.print("")
+        console.print(f"Missions: total {obs['missions']['total']} · pending {obs['missions']['pending']} · {obs['missions']['by_status']}")
+        console.print(f"Deliverables: {obs['deliverables']} · signals: {obs['signals']} · evidence: {obs['evidence']}")
+        if summary["inferred"]:
+            console.print("")
+            console.print("Inferred (not observed facts):")
+            for line in summary["inferred"]:
+                console.print(f"  - {line}")
+        if summary["unavailable"]:
+            console.print("")
+            console.print("Unavailable:")
+            for line in summary["unavailable"]:
+                console.print(f"  - {line}")
+        console.print("")
+        console.print("Sources:")
+        for sref in summary["sources"][:12]:
+            console.print(f"  - {sref['kind']}: {sref['ref']}")
     finally:
         db.close()
 
