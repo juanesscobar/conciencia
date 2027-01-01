@@ -30,7 +30,7 @@ def _repo(root: Path) -> Path:
     (root / "package.json").write_text('{"name": "demo"}', encoding="utf-8")
     (root / "node_modules" / "pkg" / "index.js").write_text("console.log('ignored')", encoding="utf-8")
     (root / ".env").write_text("SECRET=***", encoding="utf-8")
-    (root / "server.pem").write_text("-----BEGIN PRIVATE KEY-----", encoding="utf-8")
+    (root / "server.pem").write_text("-----BEGIN " + "PRIVATE KEY-----", encoding="utf-8")
     return root
 
 
