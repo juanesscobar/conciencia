@@ -133,6 +133,8 @@ def _root_dict(db: Session, root: WorkspaceRoot, *, artifacts: Optional[int] = N
         "path": root.path,
         "kind": root.kind,
         "active": bool(root.active),
+        "uid": root.uid,
+        "policy": root.policy or "local-only",
         "project_id": str(root.project_id) if root.project_id else None,
         "project": project.name if project else None,
         "artifacts": artifacts,
@@ -180,6 +182,8 @@ def add_root(
     elif kind == "project":
         project = _ensure_project(db, name)
 
+    import uuid as _uuid
+
     root = WorkspaceRoot(
         label=name[:200],
         path=str(canonical),
@@ -187,6 +191,8 @@ def add_root(
         project_id=project.id if project else None,
         exclude_globs=list(exclude_globs or []),
         stats={},
+        uid=_uuid.uuid4().hex,
+        policy="local-only",
     )
     db.add(root)
     db.commit()
@@ -194,6 +200,22 @@ def add_root(
     result = _root_dict(db, root, artifacts=0)
     result["existing"] = False
     return result
+
+
+POLICIES = ("local-only", "connected", "synchronized")
+
+
+def set_policy(db: Session, ref: str, policy: str) -> dict:
+    """Set a workspace policy (local-only | connected | synchronized). Local state only; no network."""
+    if policy not in POLICIES:
+        raise ValueError(f"invalid policy: {policy} (valid: {', '.join(POLICIES)})")
+    root = find_root(db, ref)
+    if root is None:
+        raise ValueError(f"workspace root not found: {ref}")
+    root.policy = policy
+    db.commit()
+    db.refresh(root)
+    return _root_dict(db, root)
 
 
 def list_roots(db: Session, *, include_revoked: bool = False) -> list[dict]:

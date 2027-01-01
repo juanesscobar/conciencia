@@ -26,6 +26,8 @@ class WorkspaceRoot(Base):
     kind = Column(String(20), default="folder", nullable=False)   # project | folder
     active = Column(Boolean, default=True, nullable=False)        # revoked roots keep history
     exclude_globs = Column(JSON, default=list)
+    uid = Column(String(64), nullable=True)               # portable workspace identifier (Connect)
+    policy = Column(String(20), default="local-only", nullable=False)  # local-only | connected | synchronized
     stats = Column(JSON, default=dict)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_scanned_at = Column(DateTime, nullable=True)

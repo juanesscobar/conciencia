@@ -66,6 +66,7 @@ def build_manifest(db: Session) -> dict:
         {
             "label": root.label, "kind": root.kind, "path": root.path,
             "active": bool(root.active), "exclude_globs": list(root.exclude_globs or []),
+            "uid": root.uid, "policy": root.policy or "local-only",
         }
         for root in db.query(WorkspaceRoot).filter(WorkspaceRoot.active.is_(True)).order_by(
             WorkspaceRoot.created_at.asc()).all()
@@ -258,6 +259,13 @@ def import_manifest(db: Session, manifest: dict, *, apply: bool = False) -> dict
             )
             if not res.get("existing"):
                 created_roots += 1
+            if ws.get("uid"):
+                from app.models.workspace import WorkspaceRoot as _WR
+
+                row = db.query(_WR).filter(_WR.path == ws.get("path"), _WR.active.is_(True)).first()
+                if row is not None and not row.uid:
+                    row.uid = ws["uid"]
+                    db.commit()
         except (ValueError, OSError):
             continue  # missing/invalid path already reported in preview
 

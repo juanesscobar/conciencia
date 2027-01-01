@@ -4915,6 +4915,293 @@ def workspace_import_cmd(
         db.close()
 
 
+connect_app = typer.Typer(help="Conciencia Connect: identidad local del dispositivo y estado de sync (sin cuentas ni red en este build).")
+sync_app = typer.Typer(help="Sync preview local-only (no sube nada; Hub remoto no disponible en este build).")
+schedule_app = typer.Typer(help="Conciencia Scheduler: trabajo local deterministico (sin LLM ni red).")
+app.add_typer(connect_app, name="connect")
+app.add_typer(sync_app, name="sync")
+app.add_typer(schedule_app, name="schedule")
+
+
+@connect_app.command("status")
+def connect_status_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Estado local de Connect: dispositivo, policies de workspaces y disponibilidad de Hub."""
+    from app.services import device_identity, workspace_registry
+
+    db = _make_session()
+    try:
+        devices = device_identity.list_devices(db)
+        roots = workspace_registry.list_roots(db)
+        payload = {
+            "remote": {"configured": False, "status": "not_available",
+                       "note": "Workspace Hub accounts/sync are design-only (docs/product/CONCIENCIA_CONNECT_CONTRACTS.md)"},
+            "device": devices[0] if devices else None,
+            "devices_active": len(devices),
+            "workspaces": [{"label": r["label"], "uid": r.get("uid"), "policy": r.get("policy", "local-only")} for r in roots],
+        }
+        if json_out:
+            _json(payload)
+            return
+        dev = payload["device"]
+        console.print(f"Connect: local-only \u00b7 remote={payload['remote']['status']}")
+        console.print(f"Device: {dev['name'] + ' ' + dev['fingerprint'] if dev else 'none (run: conciencia connect login-device)'}")
+        for w in payload["workspaces"]:
+            console.print(f"  - {w['label']} \u00b7 policy={w['policy']} \u00b7 uid={w['uid']}")
+    finally:
+        db.close()
+
+
+@connect_app.command("devices")
+def connect_devices_cmd(
+    name: Optional[str] = typer.Option(None, "--name", help="Nombre del dispositivo si hay que crearlo"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Lista (o crea si no existe) la identidad local del dispositivo."""
+    from app.services import device_identity
+
+    db = _make_session()
+    try:
+        first = device_identity.ensure_device(db, name=name)
+        rows = device_identity.list_devices(db)
+        if json_out:
+            _json({"device": first, "devices": rows})
+            return
+        console.print(f"Active local device: [cyan]{first['fingerprint']}[/cyan] ({first['name']})")
+        for d in rows:
+            console.print(f"  - {d['fingerprint']} {d['name']} revoked_at={d['revoked_at'] or '-'}")
+    finally:
+        db.close()
+
+
+@connect_app.command("logout")
+def connect_logout_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Desconecta este dispositivo (revoca la identidad local). No toca ningun servicio remoto."""
+    from app.services import device_identity
+
+    db = _make_session()
+    try:
+        try:
+            row = device_identity.revoke_device(db)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json({"revoked": row, "remote": "not_configured"})
+            return
+        console.print(f"[OK] local device revoked: {row['fingerprint']} (no remote service touched)")
+    finally:
+        db.close()
+
+
+@connect_app.command("login")
+def connect_login_cmd():
+    """No disponible en este build: las cuentas remotas son diseno (Workspace Hub)."""
+    console.print("Remote accounts are not available in this build (design only: docs/product/CONCIENCIA_CONNECT_CONTRACTS.md).", style="yellow")
+    console.print("Local device identity: conciencia connect devices")
+    raise typer.Exit(1)
+
+
+@sync_app.command("preview")
+def sync_preview_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Preview de lo que un futuro sync subiria (solo metadatos del manifest; nunca archivos ni secretos)."""
+    from app.services import workspace_manifest
+
+    db = _make_session()
+    try:
+        manifest = workspace_manifest.build_manifest(db)
+        payload = manifest["payload"]
+        preview = {
+            "remote": "not_configured",
+            "would_upload": {
+                "workspaces": [{"label": w["label"], "uid": w.get("uid"), "policy": w.get("policy")} for w in payload["workspaces"]],
+                "projects": [p["name"] for p in payload["projects"]],
+                "settings_keys": sorted(payload["settings"].keys()),
+                "context_packs": [p["title"] for p in payload["context_packs"]],
+            },
+            "counts": {"workspaces": len(payload["workspaces"]), "projects": len(payload["projects"]),
+                       "settings": len(payload["settings"]), "context_packs": len(payload["context_packs"])},
+            "never_uploaded_by_default": ["file contents", "index excerpts", "secrets", ".env", "git credentials"],
+            "uploaded": False,
+        }
+        if json_out:
+            _json(preview)
+            return
+        console.print("Sync preview (local-only, nothing uploaded; remote=not_configured)")
+        for k, v in preview["counts"].items():
+            console.print(f"  {k}: {v}")
+        console.print("Never uploaded by default: " + ", ".join(preview["never_uploaded_by_default"]))
+    finally:
+        db.close()
+
+
+@workspace_app.command("policy")
+def workspace_policy_cmd(
+    ref: str = typer.Argument(..., help="Root id/label/path"),
+    policy: str = typer.Argument(..., help="local-only | connected | synchronized"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Define la politica local del workspace (local-only | connected | synchronized). Sin red."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            row = workspace_registry.set_policy(db, ref, policy)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(row)
+            return
+        console.print(f"[OK] {row['label']} policy={row['policy']}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("add")
+def schedule_add_cmd(
+    kind: str = typer.Option("workspace.maintenance", "--kind", help="workspace.maintenance | workspace.rescan | workspace.diagnose"),
+    interval_minutes: int = typer.Option(60, "--every", help="Intervalo en minutos (>=5)"),
+    name: Optional[str] = typer.Option(None, "--name"),
+    root_ref: Optional[str] = typer.Option(None, "--root"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Crea un schedule local deterministico (se ejecuta con: conciencia schedule run <ref>)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            row = scheduler_service.create_schedule(db, kind=kind, interval_minutes=interval_minutes, root_ref=root_ref, name=name)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(row)
+            return
+        console.print(f"[OK] schedule {row['ref']} {row['kind']} every {row['interval_minutes']}m")
+    finally:
+        db.close()
+
+
+@schedule_app.command("list")
+def schedule_list_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Lista schedules locales."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        rows = scheduler_service.list_schedules(db)
+        if json_out:
+            _json(rows)
+            return
+        if not rows:
+            console.print("No schedules. Crear con: conciencia schedule add", style="yellow")
+            return
+        table = Table(title=f"Schedules ({len(rows)})")
+        for col in ("Ref", "Name", "Kind", "Every", "Paused", "Last run", "Next run"):
+            table.add_column(col, style="cyan" if col == "Name" else None)
+        for r in rows:
+            table.add_row(r["ref"], r["name"], r["kind"], f"{r['interval_minutes']}m", str(r["paused"]),
+                          str(r["last_run_at"] or "-"), str(r["next_run_at"] or "-"))
+        console.print(table)
+    finally:
+        db.close()
+
+
+@schedule_app.command("run")
+def schedule_run_cmd(ref: str = typer.Argument(..., help="Schedule id/ref"), json_out: bool = typer.Option(False, "--json")):
+    """Ejecuta un schedule ahora (deterministico: scan incremental + diagnostico + resumen)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            run = scheduler_service.run_schedule(db, ref)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(run)
+            return
+        console.print(f"[{run['status']}] schedule run {run['id'][:8]}")
+        for root in (run.get("stats") or {}).get("roots", []):
+            console.print(f"  - {root.get('label')}: modified={root.get('modified_detected', '-')} doctor={root.get('doctor_state', '-')}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("pause")
+def schedule_pause_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Pausa un schedule (no ejecuta hasta resume)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            row = scheduler_service.pause_schedule(db, ref)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        _json(row) if json_out else console.print(f"[OK] paused {row['ref']}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("resume")
+def schedule_resume_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Reanuda un schedule pausado."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            row = scheduler_service.resume_schedule(db, ref)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        _json(row) if json_out else console.print(f"[OK] resumed {row['ref']}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("history")
+def schedule_history_cmd(limit: int = typer.Option(10, "--limit", "-n"), json_out: bool = typer.Option(False, "--json")):
+    """Historial de ejecuciones del scheduler local."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        rows = scheduler_service.history(db, limit=limit)
+        if json_out:
+            _json(rows)
+            return
+        if not rows:
+            console.print("Sin ejecuciones.", style="yellow")
+            return
+        for r in rows:
+            console.print(f"{r['started_at']} {r['status']} {r['schedule_id'][:8]} {r['stats'].get('summary', {})}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("remove")
+def schedule_remove_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Elimina un schedule (cancela futuras ejecuciones)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            row = scheduler_service.remove_schedule(db, ref)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        _json(row) if json_out else console.print(f"[OK] removed {row['ref']}")
+    finally:
+        db.close()
+
+
 @mcp_app.command("serve")
 def mcp_serve_cmd():
     """Servidor MCP local por STDIO (solo lectura; sin puertos, sin API keys, sin cuenta)."""
