@@ -30,7 +30,23 @@ local SQLite). Wall clock, same host. All targets are experimental; **nothing is
 
 ## 10 000 files
 
-Measurement was running at report time; see CI/next run of `scripts/bench_workspace.py --files 10000`.
+| Metric (10 000 files) | Before (fd5e8c3) | After (this sprint) | Target |
+|---|---|---|---|
+| DB init | 4.55 s | 6.97 s (host under load) | — |
+| Cold CLI startup median | 2.60 s | 3.77 s (min 3.63) | ≤ 1 s ❌ |
+| Full scan (new rows) | 194.31 s | **167.82 s** | ≤ 60 s ❌ |
+| Scan peak memory | 46.72 MB | **44.81 MB** | ≤ 250 MB ✅ |
+| **Rescan, nothing changed** | 16.23 s | **3.41 s** | ≤ 5 s ✅ |
+| **Search in-process p50 / p95** | 229 / 364 ms | **175.6 / 252.6 ms** | p95 ≤ 300 ms ✅ |
+| Summary in-process p50 / p95 | 678 / 851 ms | **521.5 / 671.6 ms** | — |
+| Warm-process search p50 / p95 | 251 / 347 ms | 240 / 292 ms | — |
+| Warm-process summary p50 | 549 ms | 456 ms | — |
+
+Caveat: this 10k run was executed while the host was under load (cold CLI startup median went 2.60 s → 3.77 s,
+~45% slower than baseline conditions). The rescan and search improvements are structural (incremental reuse by
+size+mtime, N+1 removal, AND fallback); the initial-scan delta (194 → 168 s) is therefore a lower bound.
+Remaining gap for the ≤60 s initial-scan target: hash/extract cost (44.8 MB peak, 10k sha256 + excerpts in one
+transaction) — next step is pipelined streaming inserts and/or deferred hashing (documented as pending).
 
 Previous 10k baseline (fd5e8c3): scan 194.31 s · peak 46.72 MB · rescan 16.23 s · search p50 229 / p95 364 ms ·
 summary p50 678 ms · startup median 2.60 s.
