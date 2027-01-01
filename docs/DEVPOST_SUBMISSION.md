@@ -102,7 +102,7 @@ python -m app.services.webmcp.demo_runner --port 8765   # sirve http://localhost
 
 **URL pública: https://app.conciencia.software/webmcp-demo/**
 
-> Nota (2026-09-30): el host `mc.46.62.196.151.sslip.io` dejó de resolver (DNS de `sslip.io` caído).
+> Nota (2026-09-30): el host `mc.203.0.113.10.sslip.io` dejó de resolver (DNS de `sslip.io` caído).
 > La demo sigue live en el mismo server, ahora bajo el subdominio real `app.conciencia.software`
 > (control plane) y `app.conciencia.software/webmcp-demo/` (app WebMCP). Actualizar el formulario.
 

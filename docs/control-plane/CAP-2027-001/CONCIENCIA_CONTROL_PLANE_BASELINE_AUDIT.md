@@ -53,7 +53,7 @@ an untracked `mission-control/` directory. Prod images were rebuilt 2026-12-23.
 - Untracked artifacts present in the working tree (must not be committed blindly): `artifacts/`,
   `scripts/ai_lounge/*`, `docs/arm-architecture.md`, `CONCIENCIA-Strategy-Review.md`, a dozen
   `missioncontrol.db.bak-*` files, `master-prompt-*.md`.
-- Production: `/opt/mission-control` on `46.62.196.151`, containers `mission-control-backend-1`,
+- Production: `/opt/mission-control` on `203.0.113.10`, containers `mission-control-backend-1`,
   `-frontend-1`, `-db-1` (postgres:15), `-redis-1`, `-nginx-1`. Backend image rebuilt 2026-12-23
   from `1f4ebf8`; DB URL `postgresql://missioncontrol:***@db:5432/missioncontrol`; no DB migrations
   tool table (`alembic_version` absent in prod).

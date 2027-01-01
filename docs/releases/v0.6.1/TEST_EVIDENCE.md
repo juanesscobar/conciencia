@@ -73,6 +73,6 @@ Executed from `%TEMP%\conciencia test home` (directory name **with spaces**) wit
 
 - Real `docker compose up` (production or quickstart): Docker Desktop not operational on this host → compose changes validated statically only (YAML + tests).
 - Ubuntu / macOS real execution: CI job `cli-clean-install` created with a real OS matrix, not executed here.
-- Original Windows machine `C:\Users\Pc juan\mission-control`: guide provided in `WINDOWS_RETEST.md`.
+- Original Windows machine `C:\Users\<user> juan\mission-control`: guide provided in `WINDOWS_RETEST.md`.
 - Published artifacts (PyPI/GitHub Release/Docker image): intentionally not published (authorization).
 - PostgreSQL governance suites: skipped without `GOV_TEST_DATABASE_URL` (unchanged from baseline).

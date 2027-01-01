@@ -17,7 +17,7 @@
 | Módulos | leadhunter (prospección completa), jobscout, whatsapp (bridge), email (multi-proveedor MCP) |
 | Agentes | 11 en DB (8 core + 3 LeadHunter: lead_research, business_classification, contact_discovery) · SOUL.md en disco para los 8 core |
 | Runtimes | AGENT_RUNTIMES: generic, claude_code, codex, opencode, openclaw, mcp · runner seguro subprocess |
-| Infra | Docker compose (nginx + backend + frontend + postgres + redis) · prod en Hetzner 46.62.196.151 |
+| Infra | Docker compose (nginx + backend + frontend + postgres + redis) · prod en Hetzner 203.0.113.10 |
 
 ---
 

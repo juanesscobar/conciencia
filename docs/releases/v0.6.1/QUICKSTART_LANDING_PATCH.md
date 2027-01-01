@@ -1,6 +1,6 @@
 # conciencia.software — quickstart patch (prepared, NOT deployed)
 
-The public site lives in a separate repository/worktree (`C:\Users\juane\.openclaw\workspace\conciencia-software`,
+The public site lives in a separate repository/worktree (`C:\Users\<user>\.openclaw\workspace\conciencia-software`,
 branch `gtm/cap-gtm-001-control-plane-landing`). Per the authorization limits of this mission **no change was made
 there and nothing was deployed**. This document is the ready-to-paste patch for the site's quickstart section.
 

@@ -2,7 +2,7 @@
  "meta": {
   "generated_at": "2026-12-26T23:13:58.028443+00:00",
   "python": "3.11.3",
-  "gov_src": "C:\\Users\\juane\\.openclaw\\workspace\\mission-control",
+  "gov_src": "C:\\Users\\<user>\\.openclaw\\workspace\\mission-control",
   "database": "mc_gov_harness"
  },
  "positive_control_passed": true,

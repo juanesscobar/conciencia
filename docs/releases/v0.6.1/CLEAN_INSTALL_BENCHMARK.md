@@ -74,6 +74,6 @@ Raw JSON: `%TEMP%\bench_v061.json` (copy embedded below).
 
 ## Pending measurements
 
-- Original Windows test machine (`C:\Users\Pc juan\...`, Python 3.11.9): see `WINDOWS_RETEST.md`.
+- Original Windows test machine (`C:\Users\<user> juan\...`, Python 3.11.9): see `WINDOWS_RETEST.md`.
 - Linux / macOS timing: CI job `cli-clean-install` validates correctness on 3 OSes, not timings.
 - Docker quickstart: Docker Desktop not operational on this host (see `VALIDATION_REPORT.md`).

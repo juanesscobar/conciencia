@@ -51,10 +51,10 @@ qué se hizo. La actualización de este período es:
 
 | Activo | Ubicación | Estado | Uso en la submission |
 |---|---|---|---|
-| Control Plane (código) | `C:\Users\juane\.openclaw\workspace\mission-control` · `github.com/juanesscobar/conciencia` | Público, MIT, rama `v2-refactor`, HEAD `383ac44` | Repo principal |
+| Control Plane (código) | `C:\Users\<user>\.openclaw\workspace\mission-control` · `github.com/juanesscobar/conciencia` | Público, MIT, rama `v2-refactor`, HEAD `383ac44` | Repo principal |
 | Provider Nebius/Nemotron | rama local `feat/nebius-token-factory`, commit `eca9784` | Código + 4 tests OK; **sin push** | Requisito NVIDIA/Nebius |
 | Smoke Token Factory | `scripts/nebius_nemotron_smoke.py` | Escrito; **sin corrida real** (falta key) | Evidencia reproducible |
-| EXP-003 H200 | `C:\Users\juane\Projects\conciencia-ai-labs-gh\exp-003` | REAL, reportes + evidencia sanitizada, VM `STOPPED` | Prueba de infra Nebius |
+| EXP-003 H200 | `C:\Users\<user>\Projects\conciencia-ai-labs-gh\exp-003` | REAL, reportes + evidencia sanitizada, VM `STOPPED` | Prueba de infra Nebius |
 | Repo AI Labs | `github.com/juanesscobar/conciencia-ai-labs` | Público, **sin LICENSE** | Anexo de research (no repo principal) |
 | Landing Labs | <https://labs.conciencia.software> | 200 | Anexo visual |
 | App Control Plane | <https://app.conciencia.software> | 200 (login) | “Try it out” |
@@ -295,7 +295,7 @@ migración vLLM self-hosted → Token Factory manteniendo el mismo contrato.
   ```
 - [ ] Ejecutar:
   ```powershell
-  cd C:\Users\juane\.openclaw\workspace\mission-control
+  cd C:\Users\<user>\.openclaw\workspace\mission-control
   python scripts/nebius_nemotron_smoke.py `
     --model nvidia/Nemotron-3_5-Lightning `
     --out evidence/nebius/nemotron-smoke.json

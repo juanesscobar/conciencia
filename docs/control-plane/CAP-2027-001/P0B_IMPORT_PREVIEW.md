@@ -32,7 +32,7 @@ with `project_id = NULL` and original id preserved in `outcome._import.original_
 
 | Local user (source) | Missions | Candidates in production | Confidence | Status |
 |---|---|---|---|---|
-| `1ea0507d995a4d6fa655040fe09b8214` username `admin`, role `ceo`, `toto@missioncontrol.ai` | 9 | `e0b568506d8643438c6a4cbcfc061b0b` username `admin`, role `admin`, `admin@missioncontrol.local` / `6a05feba6b2249798c05501e066812d0` username `irontoto`, role `admin`, `irontoto7@gmail.com` | username-only match; identity differs | **needs approval** |
+| `1ea0507d995a4d6fa655040fe09b8214` username `admin`, role `ceo`, `redacted@example.invalid` | 9 | `e0b568506d8643438c6a4cbcfc061b0b` username `admin`, role `admin`, `redacted@example.invalid` / `6a05feba6b2249798c05501e066812d0` username `irontoto`, role `admin`, `redacted@example.invalid` | username-only match; identity differs | **needs approval** |
 
 If not approved, the 9 missions import with `requester_id = NULL` and original id preserved.
 

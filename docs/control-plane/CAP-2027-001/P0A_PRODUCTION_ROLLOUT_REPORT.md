@@ -41,7 +41,7 @@ FKs validated (2), orphans 0.
 - Dashboard via nginx: `https://app.conciencia.software/` 200 (466 B index), JS asset 200,
   unauthenticated API 403 (auth intact).
 - Backend logs: no errors/tracebacks after restart (`docker compose start backend`; health 200 internal and
-  via `mc.46.62.196.151.sslip.io/health`).
+  via `mc.203.0.113.10.sslip.io/health`).
 - Application compatibility: old app (1f4ebf8) works against migrated schema; no new app fields deployed.
 
 ## Telemetry (CP-002)

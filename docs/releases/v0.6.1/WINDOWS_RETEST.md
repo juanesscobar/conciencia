@@ -6,7 +6,7 @@ Goal: confirm on the original Windows machine (user profile **with spaces**, Pyt
 Hard rules for this retest:
 
 - Use a **new directory** and a **new virtual environment**. Do **not** delete or modify the previous
-  installation (`C:\Users\Pc juan\mission-control` and its `.venv`). The old install stays as-is for comparison.
+  installation (`C:\Users\<user> juan\mission-control` and its `.venv`). The old install stays as-is for comparison.
 - No Docker, no WSL, no virtualization, no API keys, no `.env` file.
 - Record every exit code and the wall time of each marker (T0..T4, see `CLEAN_INSTALL_BENCHMARK.md`).
 
@@ -19,14 +19,14 @@ python --version       # expect 3.11.9 (or: py -3.11 --version)
 ## 1. Fresh clone of the release branch
 
 ```powershell
-cd C:\Users\Pc juan
+cd C:\Users\<user> juan
 git clone https://github.com/juanesscobar/mission-control.git mission-control-v061
 cd mission-control-v061
 git checkout release/v0.6.1-developer-experience
 git log --oneline -1     # expect the latest commit of the release branch
 ```
 
-(This does not touch `C:\Users\Pc juan\mission-control`.)
+(This does not touch `C:\Users\<user> juan\mission-control`.)
 
 ## 2. Timed install (T0 → T1)
 
@@ -48,7 +48,7 @@ pwsh -File scripts\install.ps1 -VenvPath .\.venv-v061
 ## 3. Timed setup, doctor, demo (T1 → T4)
 
 ```powershell
-$env:CONCIENCIA_HOME = "C:\Users\Pc juan\.conciencia-v061"   # isolated, path with spaces
+$env:CONCIENCIA_HOME = "C:\Users\<user> juan\.conciencia-v061"   # isolated, path with spaces
 Remove-Item -Recurse -Force $env:CONCIENCIA_HOME -ErrorAction SilentlyContinue
 $env:DATABASE_URL = $null
 

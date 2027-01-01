@@ -6,7 +6,7 @@ Date: 2027-01-01 · Reference environment: Windows 11 x64 (`LAPTOP-9IR9HR87`), P
 
 | Item | Value |
 |---|---|
-| Repo | `C:\Users\juane\.openclaw\workspace\mission-control` |
+| Repo | `C:\Users\<user>\.openclaw\workspace\mission-control` |
 | Canonical remote | `https://github.com/juanesscobar/mission-control` |
 | Active branch at discovery | `governance/g4-reliable-execution` @ `6304111` |
 | Other remote branches | `origin/v2-refactor` (default), `origin/main`, `origin/feat/cap-gtm-001-*` |
