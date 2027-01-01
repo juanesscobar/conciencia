@@ -4913,7 +4913,7 @@ def workspace_export_cmd(
         manifest = workspace_manifest.export_manifest(db, path=out, sections=_sections)
         if out:
             payload = manifest["payload"]
-            console.print(f"[OK] manifest escrito: {out} (v{manifest['manifest_version']} · projects={len(payload['projects'])} · workspaces={len(payload['workspaces'])} · secrets_excluded={manifest['secrets_excluded']})")
+            console.print(f"[OK] manifest escrito: {out} (v{manifest['manifest_version']} · projects={len(payload.get('projects', []))} · workspaces={len(payload.get('workspaces', []))} · secrets_excluded={manifest['secrets_excluded']})")
         else:
             _json(manifest)
     finally:
@@ -5418,12 +5418,17 @@ app.add_typer(restore_app, name="restore")
 
 
 @backup_app.command("create")
-def backup_create_cmd(json_out: bool = typer.Option(False, "--json")):
-    """Crea un backup local de la DB SQLite (backups/backup-<ts>.db + sha256)."""
+def backup_create_cmd(
+    include_reports: bool = typer.Option(False, "--include-reports", help="Incluir reportes/entregables JSON"),
+    portable: bool = typer.Option(False, "--portable", help="Excluir secretos e identidad del dispositivo"),
+    passphrase: Optional[str] = typer.Option(None, "--passphrase", help="Cifrar el backup (Fernet/PBKDF2)"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Crea un backup local de la DB SQLite (atomico, nombre unico, sha256)."""
     from app.services import backup_service
 
     try:
-        meta = backup_service.create_backup()
+        meta = backup_service.create_backup(include_reports=include_reports, portable=portable, passphrase=passphrase)
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
@@ -5450,12 +5455,16 @@ def backup_list_cmd(json_out: bool = typer.Option(False, "--json")):
 
 
 @backup_app.command("verify")
-def backup_verify_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+def backup_verify_cmd(
+    ref: str = typer.Argument(...),
+    passphrase: Optional[str] = typer.Option(None, "--passphrase"),
+    json_out: bool = typer.Option(False, "--json"),
+):
     """Verifica sha256 + integrity_check + tablas nucleo del backup."""
     from app.services import backup_service
 
     try:
-        res = backup_service.verify_backup(ref)
+        res = backup_service.verify_backup(ref, passphrase=passphrase)
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
@@ -5487,12 +5496,16 @@ def restore_preview_cmd(ref: str = typer.Argument(...), json_out: bool = typer.O
 
 
 @restore_app.command("apply")
-def restore_apply_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+def restore_apply_cmd(
+    ref: str = typer.Argument(...),
+    passphrase: Optional[str] = typer.Option(None, "--passphrase"),
+    json_out: bool = typer.Option(False, "--json"),
+):
     """Restaura el backup sobre la DB actual (crea antes un safety backup automatico)."""
     from app.services import backup_service
 
     try:
-        res = backup_service.restore_apply(ref)
+        res = backup_service.restore_apply(ref, passphrase=passphrase)
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
@@ -5500,6 +5513,46 @@ def restore_apply_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Opt
         _json(res)
         return
     console.print(f"[OK] restored {res['backup']} -> {res['target_db']} (safety backup: {res.get('safety_backup')})")
+
+
+@workspace_app.command("audit")
+def workspace_audit_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Workspace Audit como mision determinista canonica (Mission->Workflow->Run->Deliverable, sin LLM, costo 0)."""
+    from app.models.deliverable import Deliverable
+    from app.services import mission_service
+
+    db = _make_session()
+    try:
+        mission = mission_service.create_mission(
+            db, name="Workspace Audit 001",
+            objective="Deterministic workspace audit (inventory, diagnostics, recommendations) with no LLM",
+            type="workspace-audit", runtime="generic",
+        )
+        mission = mission_service.plan_mission(db, mission)
+        run = mission_service.run_mission(db, mission)
+        db.refresh(run)
+        db.refresh(mission)
+        deliverable = db.query(Deliverable).order_by(Deliverable.created_at.desc()).first()
+        if deliverable is not None and str(deliverable.id) not in (mission.evidence_ids or []):
+            mission.evidence_ids = list(mission.evidence_ids or []) + [str(deliverable.id)]
+            db.commit()
+        payload = {"mission": {"id": str(mission.id), "ref": _mission_ref(mission), "status": mission.status,
+                               "type": mission.type},
+                   "run": {"id": str(run.id), "status": run.status, "error": run.error, "cost_usd": run.cost_usd},
+                   "deliverable": ({"id": str(deliverable.id), "title": deliverable.title,
+                                    "external_id": deliverable.external_id} if deliverable else None)}
+        if json_out:
+            _json(payload)
+            if run.status != "completed":
+                raise typer.Exit(1)
+            return
+        console.print(f"Workspace Audit: mission {_mission_ref(mission)} status={mission.status} run={run.status} error={run.error or '-'}")
+        if deliverable is not None:
+            console.print(f"  deliverable: {deliverable.title} external_id={deliverable.external_id}")
+        if run.status != "completed":
+            raise typer.Exit(1)
+    finally:
+        db.close()
 
 
 @mcp_app.command("serve")
