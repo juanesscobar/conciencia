@@ -1,13 +1,16 @@
 #!/bin/bash
-set -e
+# Production entrypoint (Docker image).
+# Fail fast: a broken schema seed or agent seed must NOT be silently ignored
+# (DX-011: previously `python scripts/seed_agents.py || true` hid failures).
+set -euo pipefail
 
-echo "🌱 Ejecutando seed de admin..."
+echo "[entrypoint] seeding local admin..."
 python scripts/seed_local_admin.py
 
-echo "🌱 Ejecutando seed de agentes..."
-python scripts/seed_agents.py || true
+echo "[entrypoint] seeding built-in agents..."
+python scripts/seed_agents.py
 
-echo "🚀 Iniciando servidor..."
+echo "[entrypoint] starting server..."
 exec gunicorn app.main:app \
     --worker-class uvicorn.workers.UvicornWorker \
     --bind 0.0.0.0:8000 \

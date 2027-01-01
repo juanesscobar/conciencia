@@ -28,7 +28,7 @@ apscheduler==3.11.2
 # Utilities
 pydantic==2.10.4
 pydantic-settings==2.7.1
-email-validator==2.1.0
+email-validator==2.4.0  # 2.1.0 was yanked from PyPI (DX-009); 2.4.0 is current
 typer==0.15.2  # CLI conciencia (Fase 6)
 click==8.1.8    # pin: click>=8.2 rompe typer 0.15 (make_metavar ctx) en --help
 rich==13.9.4   # salida bonita del CLI

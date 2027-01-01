@@ -66,10 +66,22 @@ async def lifespan(app: FastAPI):
     stop_scheduler()
 
 
+def _app_version() -> str:
+    """Package version from installed metadata (single source of truth)."""
+    try:
+        from importlib.metadata import version as _dist_version
+
+        return _dist_version("conciencia-platform")
+    except Exception:  # noqa: BLE001 - source checkout without install metadata
+        return "0.6.1"
+
+
+APP_VERSION = _app_version()
+
 app = FastAPI(
     title="Conciencia",
     description="Mission Orchestration Control Plane — open control plane for autonomous technological work",
-    version="2.0.0-alpha",
+    version=APP_VERSION,
     lifespan=lifespan,
 )
 

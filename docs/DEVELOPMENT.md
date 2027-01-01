@@ -32,6 +32,27 @@ python3 -m venv ../.venv
 - No `export`/`$env:` variables are needed for this profile. In PowerShell use
   `$env:NAME='value'` (not `export`); in Bash use `export NAME=value`.
 
+### Windows / PowerShell and UTF-8 (DX-012)
+
+Source files are UTF-8 (no BOM). Windows PowerShell 5.1 decodes BOM-less files with the
+ANSI code page, which shows `automÃ¡ticamente` / `âœ…` when you `Get-Content` them; the
+files themselves are fine. Use one of:
+
+```powershell
+# PowerShell 7+ (recommended): UTF-8 by default
+pwsh
+
+# Windows PowerShell 5.1: force UTF-8 for the session
+chcp 65001
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+Get-Content -Encoding UTF8 docs\DEVELOPMENT.md
+
+# Never re-save files from a mis-decoded view: it corrupts the UTF-8 bytes
+```
+
+The `conciencia` CLI writes UTF-8 to stdout/stderr on every platform.
+
 ## Requirements
 
 - Python 3.11+
