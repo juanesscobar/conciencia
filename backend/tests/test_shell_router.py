@@ -219,3 +219,38 @@ def test_incremental_scan_reuses_unchanged_and_tracks_changes(db, tmp_path):
     assert workspace_registry.search(db, "beta")["count"] >= 1
     assert workspace_registry.search(db, "alpha")["count"] == 0
     assert workspace_registry.search(db, "to be removed")["count"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Semantic fix: files.recent must return recent files (not a summary)
+# ---------------------------------------------------------------------------
+
+def test_files_recent_intent_returns_recent_files(db, tmp_path):
+    import os
+    import time
+
+    folder = tmp_path / "recent"
+    folder.mkdir()
+    old = folder / "old.md"
+    old.write_text("old", encoding="utf-8")
+    older = time.time() - 5000
+    os.utime(old, (older, older))
+    new = folder / "new.md"
+    new.write_text("new", encoding="utf-8")
+    workspace_registry.add_root(db, folder)
+    root = workspace_registry.list_roots(db)[0]
+    workspace_registry.scan_root(db, workspace_registry.find_root(db, root["short_id"]))
+
+    res = workspace_registry.recent_artifacts(db, limit=5)
+    assert res["count"] == 2
+    assert res["items"][0]["rel_path"] == "new.md"  # most recently modified first
+
+    routed = shell_router.route_input("archivos recientes")
+    assert routed["intent"] == "files.recent"
+    assert "workspace recent" in routed["command"]
+
+    cli_res = runner.invoke(app, ["workspace", "recent", "--json", "--limit", "1"])
+    assert cli_res.exit_code == 0, cli_res.stdout
+    payload = json.loads(cli_res.stdout)
+    assert payload["count"] == 1
+    assert payload["items"][0]["rel_path"] == "new.md"

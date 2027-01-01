@@ -804,6 +804,36 @@ def bindparam_rids(root_ids: set[str]):
 # doctor / summary
 # ---------------------------------------------------------------------------
 
+def recent_artifacts(db: Session, *, limit: int = 10, root_ref: Optional[str] = None) -> dict:
+    """Most recently modified indexed files across ACTIVE roots (files.recent shell intent)."""
+    limit = max(1, min(int(limit or 10), 50))
+    q = (
+        db.query(WorkspaceArtifact, WorkspaceRoot)
+        .join(WorkspaceRoot, WorkspaceRoot.id == WorkspaceArtifact.root_id)
+        .filter(WorkspaceRoot.active.is_(True))
+    )
+    if root_ref:
+        root = find_root(db, root_ref)
+        if root is None:
+            raise ValueError(f"workspace root not found: {root_ref}")
+        q = q.filter(WorkspaceArtifact.root_id == root.id)
+    rows = q.order_by(WorkspaceArtifact.mtime.desc()).limit(limit).all()
+    items = [
+        {
+            "root_label": root.label,
+            "rel_path": art.rel_path,
+            "uri": Path(root.path, art.rel_path).as_posix(),
+            "category": art.category,
+            "language": art.language,
+            "size": int(art.size or 0),
+            "mtime": _iso(art.mtime),
+            "sha256": art.sha256,
+        }
+        for art, root in rows
+    ]
+    return {"count": len(items), "items": items, "source": "workspace_artifacts (active roots)"}
+
+
 def workspace_doctor(db: Session, ref: Optional[str] = None) -> dict:
     """Deterministic diagnosis of registered roots. Read-only."""
     roots = []

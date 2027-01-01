@@ -243,7 +243,7 @@ def _route_input(raw: str) -> dict:
 _COMMANDS = {
     "help": "conciencia actions",
     "projects.list": "conciencia project list",
-    "files.recent": "conciencia workspace summary",
+    "files.recent": "conciencia workspace recent",
     "workspace.summary": "conciencia workspace summary",
     "projects.diagnose": "conciencia workspace doctor",
     "changes.recent": "conciencia work timeline",

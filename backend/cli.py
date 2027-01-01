@@ -2286,7 +2286,7 @@ def _shell_dispatch(result: dict, json_out: bool) -> None:
     elif intent == "missions.pending":
         mission_list(json_out=json_out)
     elif intent == "files.recent":
-        workspace_summary_cmd(None, json_out=json_out)
+        workspace_recent_cmd(json_out=json_out)
     else:
         command = result.get("command")
         console.print(f"Next: {command}" if command else "No handler for this intent yet.")
@@ -4825,6 +4825,38 @@ def workspace_summary_cmd(
     finally:
         db.close()
 
+
+
+@workspace_app.command("recent")
+def workspace_recent_cmd(
+    limit: int = typer.Option(10, "--limit", "-n", min=1, max=50),
+    root_ref: Optional[str] = typer.Option(None, "--root"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Archivos indexados mas recientes (por mtime) en roots activos."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            res = workspace_registry.recent_artifacts(db, limit=limit, root_ref=root_ref)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(res)
+            return
+        if not res["items"]:
+            console.print("Sin archivos indexados. Next: conciencia workspace scan", style="yellow")
+            return
+        table = Table(title=f"Recent files ({res['count']})")
+        for col in ("Modified", "File", "Category", "Size"):
+            table.add_column(col, style="cyan" if col == "File" else None)
+        for it in res["items"]:
+            table.add_row(str(it.get("mtime") or "-")[:19], it["rel_path"], str(it.get("category") or "-"), str(it["size"]))
+        console.print(table)
+    finally:
+        db.close()
 
 
 @mcp_app.command("serve")

@@ -6,7 +6,7 @@ from app.database import SessionLocal as TestSessionFactory
 from app.models.context_pack import ContextPack
 from app.services import mcp_server, workspace_onboarding, workspace_registry
 
-SYNTHETIC_TOKEN = "ghp_SYNTHETICTESTTOKEN0123456789abcdef"
+SYNTHETIC_TOKEN = "ghp_" + "SYNTHETICTESTTOKEN0123456789abcdef"
 SYNTHETIC_PASSWORD = "s3cr3t-synthetic-pass-0099"
 
 
