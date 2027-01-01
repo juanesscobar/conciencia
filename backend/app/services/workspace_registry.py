@@ -309,6 +309,10 @@ def _is_excluded_file(name: str) -> bool:
 def _classify(rel_path: str, name: str) -> tuple[Optional[str], str]:
     ext = Path(name).suffix.lower()
     low = name.lower()
+    if low == "dockerfile" or low.startswith("docker-compose"):
+        return "docker", "infra"
+    if low in {"makefile", "justfile"}:
+        return None, "build"
     language = LANGUAGE_BY_EXT.get(ext)
     if low.startswith("test_") or low.endswith("_test.py") or ".test." in low or ".spec." in low:
         return language, "test"
@@ -417,7 +421,7 @@ def scan_root(
                 stats["errors"] += 1
                 continue
             if is_dir:
-                if name in EXCLUDED_DIRS or name.startswith("."):
+                if name in EXCLUDED_DIRS or name.startswith(".") or name.endswith(".egg-info"):
                     stats["skipped_excluded"] += 1
                     continue
                 stats["dirs"] += 1
@@ -888,7 +892,7 @@ def workspace_doctor(db: Session, ref: Optional[str] = None) -> dict:
                 add("git", False, "not a git repository", state="degraded")
             meta = (path / ".conciencia" / "project.yaml").is_file()
             add("metadata", meta, ".conciencia/project.yaml present" if meta else "no .conciencia metadata (optional; run `conciencia init`)",
-                state="ready" if meta else "degraded")
+                state="ready")  # optional metadata: recommendation, never a critical degradation
             stack = detect_stack(path)
             add("stack", bool(stack["stacks"]), ", ".join(stack["stacks"]) or "no stack markers detected",
                 state="ready" if stack["stacks"] else "degraded")

@@ -90,7 +90,7 @@ def remove_schedule(db, ref: str) -> dict:
     return out
 
 
-def run_schedule(db, ref: str) -> dict:
+def run_schedule(db, ref: str, *, now: datetime | None = None, period_key: str | None = None) -> dict:
     """Execute one schedule now: deterministic maintenance over authorized roots (incremental scan + diagnosis)."""
     from app.models.connect import ScheduleRun
 
@@ -99,11 +99,11 @@ def run_schedule(db, ref: str) -> dict:
         raise ValueError(f"schedule not found: {ref}")
     if s.paused:
         raise ValueError("schedule is paused; resume it first")
-    run = ScheduleRun(schedule_id=s.id, status="running", stats={})
+    run = ScheduleRun(schedule_id=s.id, status="running", period_key=period_key, stats={})
     db.add(run)
     db.commit()
     db.refresh(run)
-    started = datetime.utcnow()
+    started = now or datetime.utcnow()
     try:
         if s.root_ref:
             root = workspace_registry.find_root(db, s.root_ref)
@@ -143,3 +143,38 @@ def history(db, limit: int = 10) -> list[dict]:
     from app.models.connect import ScheduleRun
 
     return [_run_dict(r) for r in db.query(ScheduleRun).order_by(ScheduleRun.started_at.desc()).limit(limit).all()]
+
+
+def run_due(db, *, now: datetime | None = None) -> dict:
+    """Run due schedules once (idempotent per period; no duplicates/concurrency; recovers interrupted runs)."""
+    from app.models.connect import Schedule, ScheduleRun
+
+    now = now or datetime.utcnow()
+    interrupted = 0
+    for r in db.query(ScheduleRun).filter(ScheduleRun.status == "running").all():
+        if r.started_at and (now - r.started_at) > timedelta(minutes=30):
+            r.status = "interrupted"
+            r.finished_at = now
+            interrupted += 1
+    db.commit()
+    results = {"ran": [], "skipped": [], "interrupted_recovered": interrupted, "missed_policy": "missed periods are not replayed; one run covers the current period"}
+    for s in db.query(Schedule).filter(Schedule.enabled.is_(True)).order_by(Schedule.created_at.asc()).all():
+        ref = str(s.id)[:8]
+        if s.paused:
+            results["skipped"].append({"ref": ref, "reason": "paused"})
+            continue
+        if s.next_run_at and s.next_run_at > now:
+            results["skipped"].append({"ref": ref, "reason": "not_due"})
+            continue
+        interval_s = max(5, int(s.interval_minutes or 60)) * 60
+        period_key = f"{s.id}:{int(now.timestamp() // interval_s)}"
+        if db.query(ScheduleRun).filter(ScheduleRun.period_key == period_key).first() is not None:
+            results["skipped"].append({"ref": ref, "reason": "already_ran_period"})
+            continue
+        if db.query(ScheduleRun).filter(ScheduleRun.schedule_id == s.id, ScheduleRun.status == "running").first() is not None:
+            results["skipped"].append({"ref": ref, "reason": "concurrent_run"})
+            continue
+        missed = 1 if (s.next_run_at and (now - s.next_run_at) > timedelta(seconds=2 * interval_s)) else 0
+        run = run_schedule(db, ref, now=now, period_key=period_key)
+        results["ran"].append({"ref": ref, "status": run["status"], "missed_periods_skipped": missed})
+    return results

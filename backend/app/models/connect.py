@@ -45,4 +45,5 @@ class ScheduleRun(Base):
     started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     finished_at = Column(DateTime, nullable=True)
     status = Column(String(20), default="running")
+    period_key = Column(String(120), nullable=True)  # idempotency key per schedule period
     stats = Column(JSON, default=dict)
