@@ -2,6 +2,36 @@
 
 Iterate fast with hot reload. Production uses Docker (see root README).
 
+## 0. CLI-only profile (no web stack, no Postgres, no API keys)
+
+If you only want to try the control plane (missions, approvals, audit,
+simulated runtime):
+
+```powershell
+# PowerShell (Windows)
+cd backend
+py -3.11 -m venv ..\.venv
+..\.venv\Scripts\python.exe -m pip install .
+..\.venv\Scripts\conciencia.exe setup --local
+..\.venv\Scripts\conciencia.exe doctor
+..\.venv\Scripts\conciencia.exe demo
+```
+
+```bash
+# Bash (Linux/macOS)
+cd backend
+python3 -m venv ../.venv
+../.venv/bin/python -m pip install .
+../.venv/bin/conciencia setup --local
+../.venv/bin/conciencia doctor
+../.venv/bin/conciencia demo
+```
+
+- Data lives in `~/.conciencia/data/conciencia.db` (`CONCIENCIA_HOME` overrides it).
+- `setup --local` is idempotent: safe to re-run, never deletes data.
+- No `export`/`$env:` variables are needed for this profile. In PowerShell use
+  `$env:NAME='value'` (not `export`); in Bash use `export NAME=value`.
+
 ## Requirements
 
 - Python 3.11+
