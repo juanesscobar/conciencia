@@ -47,7 +47,18 @@ jobs:
           SECRET_KEY: test-secret-key
         run: |
           cd backend
-          pytest tests/ -v --tb=short
+          echo "pytest: $(pytest --version 2>&1 | head -1)"
+          set +e
+          pytest tests/ -v --tb=short 2>&1 | tee pytest.log
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "pytest exit code: $code"
+          if [ "$code" -ne 0 ]; then
+            tail -n 40 pytest.log | sed 's/::/ /g' | head -n 8 | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error title=pytest-diag::${line}"
+            done
+          fi
+          exit "$code"
 
   # v0.6.1 — clean installation smoke test (Profile A: local CLI, SQLite,
   # simulated runtime, no Docker, no API keys, no WSL/virtualization).
@@ -154,6 +165,211 @@ jobs:
           assert float(data["cost_usd"].get("total", 0) or 0) == 0.0
           PY
           conciencia mission list
+
+  # v0.6.1 — real Docker validation on an Ubuntu runner (no local Docker needed).
+  # Phase 1: documented quickstart (SQLite volume, HTTP, no TLS).
+  # Phase 2: production compose subset (Postgres + Redis + backend bootstrap).
+  docker-quickstart-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Docker and Compose are available
+        run: |
+          docker --version
+          docker compose version
+          docker info --format 'server={{.ServerVersion}}'
+
+      - name: Generate disposable secrets (.env, values never printed)
+        run: |
+          {
+            echo "SECRET_KEY=$(openssl rand -hex 32)"
+            echo "CONCIENCIA_LOCAL_ADMIN_PASSWORD=$(openssl rand -hex 12)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "REDIS_PASSWORD=$(openssl rand -hex 16)"
+            echo "LOCAL_ADMIN_PASSWORD=$(openssl rand -hex 12)"
+          } > .env
+          chmod 600 .env
+          echo "env entries: $(grep -c . .env)"
+
+      - name: "Run documented Linux quickstart (scripts/quickstart.sh)"
+        run: sh scripts/quickstart.sh
+
+      - name: Wait for readiness (explicit timeout 300s)
+        run: |
+          for i in $(seq 1 60); do
+            api=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/docs || true)
+            web=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/ || true)
+            echo "attempt $i: api=$api web=$web"
+            if [ "$api" = "200" ] && [ "$web" = "200" ]; then echo "ready"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::quickstart not ready after 300s"
+          exit 1
+
+      - name: Check endpoints, schema bootstrap, agents and local auth
+        run: |
+          set -euo pipefail
+          curl -sf http://localhost:8000/docs >/dev/null
+          curl -sf http://localhost:8080/ >/dev/null
+          docker compose -f docker-compose.quickstart.yml exec -T backend conciencia doctor --json > doctor.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open("doctor.json"))
+          schema = next(c for c in d["core"] if c["name"] == "schema")
+          assert schema["state"] == "ready", schema
+          assert d["state"] in ("READY", "DEGRADED"), d["state"]
+          print("doctor:", d["state"], "schema:", schema["state"])
+          PY
+          docker compose -f docker-compose.quickstart.yml exec -T backend conciencia demo --json > demo.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open("demo.json"))
+          assert d["ok"] is True, d
+          assert d["approvals_processed"] == 1
+          assert float(d["cost_usd"].get("total", 0) or 0) == 0.0
+          print("demo ok; simulated_steps=", d["simulated_steps"])
+          PY
+          python3 - <<'PY'
+          import json, urllib.request
+          lines = open(".env", encoding="utf-8").read().splitlines()
+          pw = next(l.split("=", 1)[1] for l in lines if l.startswith("CONCIENCIA_LOCAL_ADMIN_PASSWORD="))
+          req = urllib.request.Request(
+              "http://localhost:8000/api/v1/auth/login",
+              data=json.dumps({"username": "admin", "password": pw}).encode(),
+              headers={"Content-Type": "application/json"})
+          res = json.load(urllib.request.urlopen(req, timeout=15))
+          assert res.get("access_token"), list(res)
+          print("local auth: login ok (token not printed)")
+          PY
+
+      - name: Persistence across restart (volume survives)
+        run: |
+          set -euo pipefail
+          count() {
+            docker compose -f docker-compose.quickstart.yml exec -T backend python -c "import sqlite3; print(sqlite3.connect('/data/conciencia.db').execute('select count(*) from missions').fetchone()[0])"
+          }
+          before=$(count)
+          docker compose -f docker-compose.quickstart.yml restart backend
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/docs || true)
+            [ "$code" = "200" ] && break
+            sleep 3
+          done
+          after=$(count)
+          echo "missions before=$before after=$after"
+          test "$before" = "$after"
+          test "$before" -ge 1
+
+      - name: "Production stack: Postgres + Redis + backend schema bootstrap"
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.yml up -d --build db redis backend
+          ready=0
+          for i in $(seq 1 60); do
+            if docker compose -f docker-compose.yml exec -T backend python -c "import urllib.request; raise SystemExit(0 if urllib.request.urlopen('http://127.0.0.1:8000/docs', timeout=3).status == 200 else 1)" 2>/dev/null; then
+              ready=1; break
+            fi
+            sleep 5
+          done
+          test "$ready" = "1"
+          agents=$(docker compose -f docker-compose.yml exec -T db psql -U missioncontrol -d missioncontrol -tAc "select count(*) from agents")
+          tables=$(docker compose -f docker-compose.yml exec -T db psql -U missioncontrol -d missioncontrol -tAc "select count(*) from information_schema.tables where table_schema='public' and table_name in ('missions','agents','settings','workflow_runs')")
+          echo "postgres: agents=$agents core_tables=$tables"
+          test "$agents" -ge 11
+          test "$tables" = "4"
+          set -a; . ./.env; set +a
+          docker compose -f docker-compose.yml exec -T redis redis-cli --no-auth-warning -a "$REDIS_PASSWORD" ping | grep -q PONG
+          echo "redis: PONG"
+
+      - name: Capture sanitized logs on failure
+        if: failure()
+        run: |
+          for f in docker-compose.quickstart.yml docker-compose.yml; do
+            docker compose -f "$f" ps -a || true
+            docker compose -f "$f" logs --no-color --tail 150 2>&1 \
+              | sed -E 's/(PASSWORD|SECRET_KEY|TOKEN|API_KEY)([=:])[^ ]+/\1\2<redacted>/g; s/^(.*password:).*/\1 <redacted>/I' \
+              | tail -120 || true
+          done
+
+      - name: Cleanup (only resources created by this job)
+        if: always()
+        run: |
+          docker compose -f docker-compose.quickstart.yml down -v --remove-orphans || true
+          docker compose -f docker-compose.yml down -v --remove-orphans || true
+
+  # v0.6.1 — release artifacts dry-run: sdist + wheel, audits, wheel built from
+  # the sdist, clean-venv install from that wheel, SBOM and checksums.
+  # Uploads to the workflow run only; nothing is published.
+  release-artifacts:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build sdist + wheel
+        run: |
+          python -m pip install --upgrade pip build
+          cd backend
+          python -m build --sdist --wheel --outdir dist
+          ls -la dist
+
+      - name: Audit wheel and sdist
+        run: python scripts/audit_wheel.py backend/dist/conciencia_platform-*.whl backend/dist/conciencia_platform-*.tar.gz
+
+      - name: Build wheel from the sdist
+        run: |
+          python -m build --wheel --outdir dist-from-sdist backend/dist/conciencia_platform-*.tar.gz
+          ls -la dist-from-sdist
+
+      - name: Clean-venv install from the sdist-built wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/sdist-venv"
+          PY="$RUNNER_TEMP/sdist-venv/bin/python"
+          "$PY" -m pip install --upgrade pip
+          "$PY" -m pip install dist-from-sdist/conciencia_platform-*.whl
+          "$RUNNER_TEMP/sdist-venv/bin/conciencia" --version
+          export CONCIENCIA_HOME="$RUNNER_TEMP/sdist-home"
+          "$RUNNER_TEMP/sdist-venv/bin/conciencia" setup --local --json > setup.json
+          "$RUNNER_TEMP/sdist-venv/bin/conciencia" doctor --json > doctor.json
+          "$RUNNER_TEMP/sdist-venv/bin/conciencia" demo --json > demo.json
+          python - <<'PY'
+          import json
+          assert json.load(open("setup.json"))["ok"] is True
+          assert json.load(open("doctor.json"))["state"] == "READY"
+          assert json.load(open("demo.json"))["ok"] is True
+          print("sdist -> wheel install + setup + doctor + demo: OK")
+          PY
+
+      - name: Generate SBOM and SHA-256 checksums
+        run: |
+          "$RUNNER_TEMP/sdist-venv/bin/python" scripts/generate_sbom.py --output backend/dist/sbom-core.cdx.json --lock backend/requirements-core.lock
+          python - <<'PY'
+          import hashlib, pathlib
+          dist = pathlib.Path("backend/dist")
+          lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"
+                   for p in sorted(dist.iterdir()) if p.is_file() and p.name != "SHA256SUMS.txt"]
+          (dist / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+      - name: "Upload release artifacts (dry-run: workflow artifact only)"
+        uses: actions/upload-artifact@v4
+        with:
+          name: conciencia-platform-release-dryrun
+          path: |
+            backend/dist/*.whl
+            backend/dist/*.tar.gz
+            backend/dist/SHA256SUMS.txt
+            backend/dist/sbom*.json
+            dist-from-sdist/*.whl
 
   frontend:
     runs-on: ubuntu-latest
