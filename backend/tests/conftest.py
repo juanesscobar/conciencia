@@ -7,7 +7,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from pathlib import Path
 
 _test_tmp = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Temp" / "mission-control-tests"
-_test_tmp.mkdir(exist_ok=True)
+# parents=True: on Linux CI ~/Temp does not exist -> without it conftest import
+# fails with FileNotFoundError and pytest exits with code 4 (CI backend failure).
+_test_tmp.mkdir(parents=True, exist_ok=True)
 os.environ["TEMP"] = str(_test_tmp)
 os.environ["TMP"] = str(_test_tmp)
 os.environ["TMPDIR"] = str(_test_tmp)
