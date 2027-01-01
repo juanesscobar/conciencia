@@ -24,9 +24,9 @@ def provider_readiness(provider: str | None = None, model: str | None = None) ->
     api_key = (cfg.get("api_key") or "").strip()
     base_url = (cfg.get("base_url") or "").strip()
     adapter_registered = bool(provider_name and get_provider(provider_name))
-    credentials_required = provider_name != "ollama"
+    credentials_required = provider_name not in {"ollama", "simulated"}
     credentials_available = bool(api_key) or not credentials_required
-    base_url_valid = provider_name == "anthropic" or _valid_url(base_url)
+    base_url_valid = provider_name in {"anthropic", "simulated"} or _valid_url(base_url)
 
     if not provider_name:
         state, reason, action = "misconfigured", "No hay provider seleccionado", "Configurá LLM_PROVIDER"
@@ -53,6 +53,8 @@ def provider_readiness(provider: str | None = None, model: str | None = None) ->
         )
     else:
         state, reason, action = "ready", "Preflight de provider completada", None
+        if provider_name == "simulated":
+            reason = "Provider simulado (sin llamadas externas, costo $0)"
 
     ready = state == "ready"
     return {

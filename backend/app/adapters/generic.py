@@ -103,6 +103,9 @@ class GenericAgentAdapter(AgentAdapter):
                 provider=result.provider,
                 runtime=self.runtime_name,
                 usage=usage_dict,
+                # Explicit provenance: simulated provider => no external call,
+                # $0 cost. Never confuse simulated with real execution.
+                simulated=bool((result.provider or "").strip().lower() == "simulated"),
                 duration_ms=result.latency_ms or int((time.time() - start) * 1000),
                 meta={
                     "retries": result.retries,

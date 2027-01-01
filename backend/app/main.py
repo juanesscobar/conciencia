@@ -48,13 +48,14 @@ from app.services.system_logger import setup_logging
 from app.database import Base, engine
 
 from app import models  # noqa: F401  (registra todos los modelos en Base.metadata)
-from app.db_sync import sync_schema
+from app.db_bootstrap import bootstrap_schema
 
 
 def _bootstrap_schema() -> None:
     # Crea tablas faltantes automáticamente al arrancar la app.
-    Base.metadata.create_all(bind=engine)
-    sync_schema(engine, Base)
+    # Unified bootstrap shared with `conciencia setup --local` (additive, idempotent).
+    # Never drops data and never touches Alembic revisions.
+    bootstrap_schema(engine)
 
 
 @asynccontextmanager
