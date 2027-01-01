@@ -66,6 +66,19 @@ def _workforce(db) -> list[dict]:
     return rows
 
 
+def _mission_short_ref(item) -> str:
+    """Stable, copyable mission ref (M-<id[:8]>) independent of the display name."""
+    return "M-" + str(item.id)[:8]
+
+
+def _display_name(name: str, ref: str, seen: set) -> str:
+    """Disambiguate duplicated mission names with their stable ref (never a counter)."""
+    if name in seen:
+        return f"{name} [{ref}]"
+    seen.add(name)
+    return name
+
+
 def workspace_home(db, cwd: str | Path | None = None) -> dict:
     """Aggregate bounded local state. This does not execute agents or network calls."""
     location = Path(cwd or Path.cwd()).resolve()
@@ -86,6 +99,25 @@ def workspace_home(db, cwd: str | Path | None = None) -> dict:
         {"id": str(item.id), "name": item.name, "status": item.status, "type": item.type}
         for item in active_missions
     ]
+    planned_missions = db.query(Mission).filter(
+        Mission.status.in_(["draft", "planned", "ready", "waiting_approval"])
+    ).order_by(Mission.created_at.desc()).limit(10).all()
+    completed_missions = db.query(Mission).filter(
+        Mission.status == "completed"
+    ).order_by(Mission.created_at.desc()).limit(10).all()
+    seen_names: set = set()
+    planned_rows = [
+        {"ref": _mission_short_ref(m), "id": str(m.id),
+         "name": _display_name(m.name, _mission_short_ref(m), seen_names),
+         "status": m.status, "type": m.type}
+        for m in planned_missions
+    ]
+    completed_rows = [
+        {"ref": _mission_short_ref(m), "id": str(m.id),
+         "name": _display_name(m.name, _mission_short_ref(m), seen_names),
+         "status": m.status, "type": m.type}
+        for m in completed_missions
+    ]
     return {
         "workspace": "Local Workspace",
         "current": {"kind": "project" if context else "global", "name": project.name if project else (context["name"] if context else "Global workspace"), "registered": bool(project), "path": str(location)},
@@ -96,6 +128,8 @@ def workspace_home(db, cwd: str | Path | None = None) -> dict:
         "projects": project_rows,
         "recent_projects": project_rows,
         "recent_missions": recent_missions,
+        "missions_planned": planned_rows,
+        "missions_completed": completed_rows,
         "workforce": _workforce(db),
         "active_work": ([{"kind": "mission", "name": item.name, "status": item.status} for item in active_missions] + [{"kind": "run", "name": item.error or "Mission run", "status": item.status} for item in running_runs])[:5],
         "recent_work": [{"type": item.type, "title": item.title, "timestamp": _iso(item.timestamp)} for item in recent_work],

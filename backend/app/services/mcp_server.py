@@ -194,7 +194,24 @@ def _tool_context_get(db, args: dict) -> dict:
     }
 
 
+def _tool_daily_brief(db, args: dict) -> dict:
+    _check_keys(args, set())
+    from app.services import workspace_intelligence
+
+    return workspace_intelligence.daily_brief(db)
+
+
+def _tool_device_status(db, args: dict) -> dict:
+    _check_keys(args, set())
+    from app.services import device_identity
+
+    devices = device_identity.list_devices(db)
+    return {"count": len(devices), "devices": devices}
+
+
 _TOOL_FUNCS: dict[str, Callable] = {
+    "daily_brief": _tool_daily_brief,
+    "device_status": _tool_device_status,
     "workspace_list": _tool_workspace_list,
     "workspace_search": _tool_workspace_search,
     "workspace_summary": _tool_workspace_summary,
@@ -212,6 +229,10 @@ _SEARCH_OR_ROOT_PROPS = {
 }
 
 TOOL_SPECS: list[dict] = [
+    {"name": "daily_brief", "description": "Daily workspace intelligence brief (deterministic, read-only).",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": _FALSE}},
+    {"name": "device_status", "description": "Local device enrollment status (no credentials exposed).",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": _FALSE}},
     {"name": "workspace_list", "description": "List authorized workspace roots (read-only).",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": _FALSE}},
     {"name": "workspace_search",

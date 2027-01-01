@@ -5289,8 +5289,26 @@ def home_cmd(json_out: bool = typer.Option(False, "--json")):
             console.print(f"  related: {g.get('remote')} -> {', '.join(g.get('labels') or [])}")
         pend = brief.get("pending") or {}
         console.print(f"[bold]Pending[/bold] approvals={pend.get('approvals', 0)} active_missions={pend.get('active_missions', 0)}")
-        for m in (brief.get("missions_active") or [])[:3]:
-            console.print(f"  - mission: {m.get('status', '')} {m.get('name', '')}".rstrip())
+        planned = brief.get("missions_planned") or []
+        completed = brief.get("missions_completed") or []
+        if planned:
+            console.print("[bold]Planned[/bold]")
+            for m in planned[:5]:
+                console.print(f"  - {m.get('ref', '-')} {m.get('status', ''):<16} {m.get('name', '')}".rstrip())
+        if completed:
+            console.print("[bold]Completed[/bold]")
+            for m in completed[:5]:
+                console.print(f"  - {m.get('ref', '-')} {m.get('status', ''):<16} {m.get('name', '')}".rstrip())
+        audits = brief.get("recent_audits") or []
+        if audits:
+            console.print("[bold]Recent audits[/bold]")
+            for a in audits[:3]:
+                console.print(f"  - {a.get('ref', '-')} {a.get('status', '')} {a.get('name', '')} ({a.get('created_at') or '-'})")
+        deliverables = brief.get("recent_deliverables") or []
+        if deliverables:
+            console.print("[bold]Deliverables[/bold]")
+            for d in deliverables[:3]:
+                console.print(f"  - {d.get('status')} {d.get('type')}: {d.get('title')} ext={d.get('external_id') or '-'}")
         diag = brief.get("diagnostics") or []
         if diag:
             console.print("[bold]Diagnostics[/bold] " + " | ".join(f"{d['root']}={d['state']}" for d in diag[:6]))
@@ -5417,18 +5435,37 @@ app.add_typer(backup_app, name="backup")
 app.add_typer(restore_app, name="restore")
 
 
+def _read_secret(prompt_label: str, use_stdin: bool, confirm: bool = False) -> Optional[str]:
+    """Lee una passphrase sin eco (prompt oculto) o desde stdin. Nunca por argumento de proceso."""
+    import sys
+
+    if use_stdin:
+        value = (sys.stdin.readline() or "").strip()
+        if not value:
+            raise typer.BadParameter("stdin no entrego ninguna passphrase")
+        return value
+    if not sys.stdin.isatty():
+        raise typer.BadParameter("se requiere passphrase: usar --passphrase-stdin o terminal interactivo")
+    value = typer.prompt(prompt_label, hide_input=True, confirmation_prompt=confirm)
+    return value or None
+
+
 @backup_app.command("create")
 def backup_create_cmd(
     include_reports: bool = typer.Option(False, "--include-reports", help="Incluir reportes/entregables JSON"),
     portable: bool = typer.Option(False, "--portable", help="Excluir secretos e identidad del dispositivo"),
-    passphrase: Optional[str] = typer.Option(None, "--passphrase", help="Cifrar el backup (Fernet/PBKDF2)"),
+    encrypt: bool = typer.Option(False, "--encrypt", help="Cifrar DB+reportes juntos (pide passphrase sin eco)"),
+    use_stdin: bool = typer.Option(False, "--passphrase-stdin", help="Leer la passphrase de stdin (scripts)"),
     json_out: bool = typer.Option(False, "--json"),
 ):
     """Crea un backup local de la DB SQLite (atomico, nombre unico, sha256)."""
     from app.services import backup_service
 
+    secret = None
+    if encrypt or use_stdin:
+        secret = _read_secret("Passphrase de cifrado", use_stdin, confirm=True)
     try:
-        meta = backup_service.create_backup(include_reports=include_reports, portable=portable, passphrase=passphrase)
+        meta = backup_service.create_backup(include_reports=include_reports, portable=portable, passphrase=secret)
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
@@ -5457,14 +5494,22 @@ def backup_list_cmd(json_out: bool = typer.Option(False, "--json")):
 @backup_app.command("verify")
 def backup_verify_cmd(
     ref: str = typer.Argument(...),
-    passphrase: Optional[str] = typer.Option(None, "--passphrase"),
+    use_stdin: bool = typer.Option(False, "--passphrase-stdin"),
     json_out: bool = typer.Option(False, "--json"),
 ):
     """Verifica sha256 + integrity_check + tablas nucleo del backup."""
     from app.services import backup_service
 
+    secret = _read_secret("Passphrase", use_stdin) if use_stdin else None
     try:
-        res = backup_service.verify_backup(ref, passphrase=passphrase)
+        try:
+            res = backup_service.verify_backup(ref, passphrase=secret)
+        except ValueError as exc:
+            if secret is None and "encrypted" in str(exc):
+                secret = _read_secret("Passphrase", False)
+                res = backup_service.verify_backup(ref, passphrase=secret)
+            else:
+                raise
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
@@ -5498,14 +5543,22 @@ def restore_preview_cmd(ref: str = typer.Argument(...), json_out: bool = typer.O
 @restore_app.command("apply")
 def restore_apply_cmd(
     ref: str = typer.Argument(...),
-    passphrase: Optional[str] = typer.Option(None, "--passphrase"),
+    use_stdin: bool = typer.Option(False, "--passphrase-stdin"),
     json_out: bool = typer.Option(False, "--json"),
 ):
     """Restaura el backup sobre la DB actual (crea antes un safety backup automatico)."""
     from app.services import backup_service
 
+    secret = _read_secret("Passphrase", use_stdin) if use_stdin else None
     try:
-        res = backup_service.restore_apply(ref, passphrase=passphrase)
+        try:
+            res = backup_service.restore_apply(ref, passphrase=secret)
+        except ValueError as exc:
+            if secret is None and "encrypted" in str(exc):
+                secret = _read_secret("Passphrase", False)
+                res = backup_service.restore_apply(ref, passphrase=secret)
+            else:
+                raise
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
@@ -5519,12 +5572,16 @@ def restore_apply_cmd(
 def workspace_audit_cmd(json_out: bool = typer.Option(False, "--json")):
     """Workspace Audit como mision determinista canonica (Mission->Workflow->Run->Deliverable, sin LLM, costo 0)."""
     from app.models.deliverable import Deliverable
+    from app.models.mission import Mission
     from app.services import mission_service
 
     db = _make_session()
     try:
+        # Stable, non-colliding name: derive the counter from existing audit missions (no duplicates).
+        existing = db.query(Mission).filter(Mission.type == "workspace-audit").count()
+        audit_name = f"Workspace Audit {existing + 1:03d}"
         mission = mission_service.create_mission(
-            db, name="Workspace Audit 001",
+            db, name=audit_name,
             objective="Deterministic workspace audit (inventory, diagnostics, recommendations) with no LLM",
             type="workspace-audit", runtime="generic",
         )
@@ -5536,19 +5593,31 @@ def workspace_audit_cmd(json_out: bool = typer.Option(False, "--json")):
         if deliverable is not None and str(deliverable.id) not in (mission.evidence_ids or []):
             mission.evidence_ids = list(mission.evidence_ids or []) + [str(deliverable.id)]
             db.commit()
+        report_path = getattr(deliverable, "url", None) if deliverable else None
+        raw_cost = run.cost_usd if isinstance(run.cost_usd, dict) else {}
+        total_cost = float(raw_cost.get("total") or 0.0)
         payload = {"mission": {"id": str(mission.id), "ref": _mission_ref(mission), "status": mission.status,
-                               "type": mission.type},
-                   "run": {"id": str(run.id), "status": run.status, "error": run.error, "cost_usd": run.cost_usd},
+                               "type": mission.type, "name": mission.name,
+                               "evidence_ids": list(mission.evidence_ids or [])},
+                   "run": {"id": str(run.id), "status": run.status, "error": run.error,
+                           "cost_usd": total_cost, "cost": raw_cost, "simulated": False,
+                           "runtime": getattr(run, "runtime", None)},
                    "deliverable": ({"id": str(deliverable.id), "title": deliverable.title,
-                                    "external_id": deliverable.external_id} if deliverable else None)}
+                                    "external_id": deliverable.external_id, "status": deliverable.status,
+                                    "report_path": report_path} if deliverable else None)}
         if json_out:
             _json(payload)
             if run.status != "completed":
                 raise typer.Exit(1)
             return
         console.print(f"Workspace Audit: mission {_mission_ref(mission)} status={mission.status} run={run.status} error={run.error or '-'}")
+        console.print(f"  name: {mission.name}  |  llm cost: ${total_cost:.4f} (deterministic, simulated=false)")
         if deliverable is not None:
             console.print(f"  deliverable: {deliverable.title} external_id={deliverable.external_id}")
+            if report_path:
+                console.print(f"  report: {report_path}")
+        if mission.evidence_ids:
+            console.print(f"  evidence: {', '.join(str(e) for e in mission.evidence_ids)}")
         if run.status != "completed":
             raise typer.Exit(1)
     finally:
@@ -5561,6 +5630,28 @@ def mcp_serve_cmd():
     from app.services import mcp_server
 
     code = mcp_server.serve(session_factory=_make_session)
+    raise typer.Exit(code)
+
+
+@mcp_app.command("serve-http")
+def mcp_serve_http_cmd(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind address (loopback by default)"),
+    port: int = typer.Option(8765, "--port", help="TCP port"),
+):
+    """Gateway MCP Streamable HTTP local (solo lectura, bearer token, sin shell ni archivos arbitrarios)."""
+    from app.services import mcp_http
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print(f"[WARN] bind no-loopback solicitado: {host} (exponer requiere red/proxy propios)", style="yellow")
+    try:
+        token_file = mcp_http.token_path()
+        mcp_http.load_token(create=True)
+        console.print(f"[OK] token del gateway: {token_file} (contenido no se muestra)")
+        console.print(f"[OK] tools read-only: {', '.join(mcp_http.READ_ONLY_TOOLS)}")
+        code = mcp_http.serve_http(_make_session, host=host, port=port)
+    except OSError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
     raise typer.Exit(code)
 
 

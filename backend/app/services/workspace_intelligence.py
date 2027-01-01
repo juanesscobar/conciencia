@@ -204,6 +204,32 @@ def _pack_count(db: Session) -> int:
         return 0
 
 
+def _recent_deliverables(db: Session, limit: int = 5) -> list[dict]:
+    try:
+        from app.models.deliverable import Deliverable
+
+        rows = db.query(Deliverable).order_by(Deliverable.created_at.desc()).limit(limit).all()
+    except Exception:  # noqa: BLE001
+        return []
+    return [{"id": str(d.id), "title": d.title, "type": getattr(d.type, "value", str(d.type)),
+             "status": getattr(d.status, "value", str(d.status)), "external_id": d.external_id,
+             "created_at": d.created_at.strftime("%Y-%m-%dT%H:%M:%SZ") if d.created_at else None}
+            for d in rows]
+
+
+def _recent_audits(db: Session, limit: int = 5) -> list[dict]:
+    """Recent deterministic workspace-audit missions (separate from generic completed missions)."""
+    try:
+        from app.models.mission import Mission
+
+        rows = db.query(Mission).filter(Mission.type == "workspace-audit").order_by(
+            Mission.created_at.desc()).limit(limit).all()
+    except Exception:  # noqa: BLE001
+        return []
+    return [{"ref": "M-" + str(m.id)[:8], "id": str(m.id), "name": m.name, "status": m.status,
+             "created_at": m.created_at.strftime("%Y-%m-%dT%H:%M:%SZ") if m.created_at else None} for m in rows]
+
+
 def daily_brief(db: Session, cwd: Optional[str] = None) -> dict:
     """Daily workspace intelligence brief: deterministic, reusable by CLI, MCP and future Hub."""
     from app.services import device_identity, scheduler_service, workspace_service
@@ -242,6 +268,10 @@ def daily_brief(db: Session, cwd: Optional[str] = None) -> dict:
         "pending": {"approvals": home.get("pending_approvals", 0), "active_missions": home.get("active_missions", 0)},
         "diagnostics": diagnostics,
         "missions_active": home.get("active_work", [])[:5],
+        "missions_planned": home.get("missions_planned", [])[:5],
+        "missions_completed": home.get("missions_completed", [])[:5],
+        "recent_audits": _recent_audits(db),
+        "recent_deliverables": _recent_deliverables(db),
         "runtimes": (execution_overview(db) or {}).get("overall"),
         "connect": {"device": devices[0] if devices else None, "remote": "not_available",
                     "policies": [{"label": r["label"], "policy": r.get("policy")} for r in roots]},
