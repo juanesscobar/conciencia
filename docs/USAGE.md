@@ -514,3 +514,26 @@ Settings en DB (tabla `settings`) se pueden leer/escribir desde la UI (Settings)
 ---
 
 *Documentación viva — actualizada con el plan LeadHunter Intelligence (F1-F11, 30/08/2026).*
+
+---
+
+## Local workspace commands (Intelligent Workspace P0)
+
+```
+conciencia workspace add <path> [--label NAME] [--kind project|folder] [--json]
+conciencia workspace list [--json]
+conciencia workspace remove <ref> [--json]
+conciencia workspace scan [ref] [--json]
+conciencia workspace search <query> [--project NAME] [--root REF] [--limit N] [--json]
+conciencia workspace doctor [ref] [--json]
+conciencia workspace summary [ref] [--json]
+```
+
+Behavior summary:
+- `add` canonicalizes the path and refuses home/drive/system roots; `--kind project` also creates the Project row
+  (`conciencia project list` shows it). `init` registers the root the same way.
+- `scan` walks only the registered root: skips symlinks, dependency/build dirs and secret-like files; limits
+  (20k files, 50 MB) are reported with `truncated: true`. No project code is executed.
+- `search` uses SQLite FTS5 (token-quoted, bound parameters) with a `LIKE` fallback; only active roots are searchable.
+- `doctor` reports READY / DEGRADED / BLOCKED / NOT_INITIALIZED with per-check details.
+- `summary` returns `observed` / `inferred` / `unavailable` + `sources[]` (filesystem, git, database).

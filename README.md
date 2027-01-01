@@ -146,6 +146,22 @@ conciencia setup --local && conciencia doctor && conciencia demo
 > uses deterministic simulated embeddings — explore the whole control plane
 > without spending a cent.
 
+### D. Local workspace (Intelligent Workspace P0)
+
+Authorize specific folders (never the whole computer), build a local index and search it offline:
+
+```powershell
+conciencia workspace add "C:\\work\\my-project"      # registers the root + project (idempotent)
+conciencia workspace scan                          # inventory: files, size, sha256, language, category, bounded excerpts
+conciencia workspace search "release checklist"    # local lexical search (SQLite FTS5, LIKE fallback)
+conciencia workspace doctor                        # per-root checks: path, git, stack, metadata, index, project
+conciencia workspace summary                       # observed facts / inferences / unavailable data + sources
+```
+
+Roots are explicit and revocable (`workspace remove`), secret-like files (`.env*`, keys, databases, logs) and
+dependency/build directories are never indexed, and discovery never executes project code.
+Design and evidence: `docs/workspace/` (capability matrix, gap analysis, ADRs, roadmap P1-P4).
+
 **Complete walkthrough** (web UI, CLI and API): [📖 docs/USAGE.md](docs/USAGE.md)
 
 ---
