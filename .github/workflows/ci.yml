@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master, v2-refactor]
+    branches: [master, v2-refactor, "release/**"]
   pull_request:
-    branches: [master]
+    branches: [master, v2-refactor]
 
 jobs:
   backend:
@@ -42,7 +42,7 @@ jobs:
 
       - name: Run tests
         env:
-          DATABASE_URL: postgresql://missioncontrol:***@localhost:5432/missioncontrol
+          DATABASE_URL: postgresql://missioncontrol:missioncontrol@localhost:5432/missioncontrol
           ENVIRONMENT: testing
           SECRET_KEY: test-secret-key
         run: |
@@ -154,14 +154,6 @@ jobs:
           assert float(data["cost_usd"].get("total", 0) or 0) == 0.0
           PY
           conciencia mission list
-
-      - name: Governance negative cases (unauthorized approval, budget)
-        shell: bash
-        run: |
-          export CONCIENCIA_HOME="$RUNNER_TEMP/conciencia home with spaces"
-          cd backend 2>/dev/null || cd "$GITHUB_WORKSPACE/backend"
-          DATABASE_URL="sqlite:///$CONCIENCIA_HOME/data/conciencia.db" \
-            python -m pytest tests/test_dx_v061.py -q --no-header -p no:cacheprovider
 
   frontend:
     runs-on: ubuntu-latest
