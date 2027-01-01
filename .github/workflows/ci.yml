@@ -42,12 +42,126 @@ jobs:
 
       - name: Run tests
         env:
-          DATABASE_URL: postgresql://missioncontrol:missioncontrol@localhost:5432/missioncontrol
+          DATABASE_URL: postgresql://missioncontrol:***@localhost:5432/missioncontrol
           ENVIRONMENT: testing
           SECRET_KEY: test-secret-key
         run: |
           cd backend
           pytest tests/ -v --tb=short
+
+  # v0.6.1 — clean installation smoke test (Profile A: local CLI, SQLite,
+  # simulated runtime, no Docker, no API keys, no WSL/virtualization).
+  # Real OS matrix: Windows, Linux and macOS.
+  cli-clean-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.11"]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build wheel (packaging check)
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          cd backend
+          pip wheel . --no-deps -w dist
+          ls dist
+
+      - name: Create clean venv and install the wheel only
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/clean-venv"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PY="$RUNNER_TEMP/clean-venv/Scripts/python.exe"
+            BIN="$RUNNER_TEMP/clean-venv/Scripts"
+          else
+            PY="$RUNNER_TEMP/clean-venv/bin/python"
+            BIN="$RUNNER_TEMP/clean-venv/bin"
+          fi
+          "$PY" -m pip install --upgrade pip
+          "$PY" -m pip install backend/dist/conciencia_platform-*.whl
+          echo "$BIN" >> "$GITHUB_PATH"
+
+      - name: Negative cases BEFORE setup (must not traceback)
+        shell: bash
+        run: |
+          export CONCIENCIA_HOME="$RUNNER_TEMP/conciencia-home-empty"
+          rm -rf "$CONCIENCIA_HOME"
+          unset DATABASE_URL || true
+          set +e
+          conciencia doctor --json > doctor_empty.json 2> doctor_empty.err
+          code=$?
+          set -e
+          cat doctor_empty.json
+          test "$code" = "0"
+          python - <<'PY'
+          import json
+          data = json.load(open("doctor_empty.json", encoding="utf-8"))
+          assert data["state"] == "NOT_INITIALIZED", data["state"]
+          assert any("setup --local" in s for s in data["next_steps"])
+          PY
+          test ! -s doctor_empty.err || ! grep -q Traceback doctor_empty.err
+
+      - name: setup --local (twice: idempotency) from a path with spaces
+        shell: bash
+        run: |
+          export CONCIENCIA_HOME="$RUNNER_TEMP/conciencia home with spaces"
+          rm -rf "$CONCIENCIA_HOME"
+          mkdir -p "$RUNNER_TEMP/work dir with spaces"
+          cd "$RUNNER_TEMP/work dir with spaces"
+          conciencia setup --local | tee setup1.log
+          conciencia setup --local | tee setup2.log
+          grep -q "0 creados" setup2.log
+          test -f "$CONCIENCIA_HOME/data/conciencia.db"
+
+      - name: doctor + health + status + agents + runtime + model
+        shell: bash
+        run: |
+          export CONCIENCIA_HOME="$RUNNER_TEMP/conciencia home with spaces"
+          conciencia doctor --json > doctor.json
+          python - <<'PY'
+          import json
+          data = json.load(open("doctor.json", encoding="utf-8"))
+          assert data["state"] == "READY", (data["state"], data.get("next_steps"))
+          PY
+          conciencia health
+          conciencia status
+          conciencia agents
+          conciencia runtime
+          conciencia model
+
+      - name: First simulated mission (conciencia demo) + persistence
+        shell: bash
+        run: |
+          export CONCIENCIA_HOME="$RUNNER_TEMP/conciencia home with spaces"
+          conciencia demo --json > demo.json
+          python - <<'PY'
+          import json
+          data = json.load(open("demo.json", encoding="utf-8"))
+          assert data["ok"] is True, data
+          assert data["mission"]["status"] == "completed"
+          assert data["approvals_processed"] == 1
+          assert data["simulated_steps"] >= 1
+          assert float(data["cost_usd"].get("total", 0) or 0) == 0.0
+          PY
+          conciencia mission list
+
+      - name: Governance negative cases (unauthorized approval, budget)
+        shell: bash
+        run: |
+          export CONCIENCIA_HOME="$RUNNER_TEMP/conciencia home with spaces"
+          cd backend 2>/dev/null || cd "$GITHUB_WORKSPACE/backend"
+          DATABASE_URL="sqlite:///$CONCIENCIA_HOME/data/conciencia.db" \
+            python -m pytest tests/test_dx_v061.py -q --no-header -p no:cacheprovider
 
   frontend:
     runs-on: ubuntu-latest
