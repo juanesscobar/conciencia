@@ -241,9 +241,35 @@ def revoke_root(db: Session, ref: str) -> dict:
         raise ValueError(f"workspace root not found: {ref}")
     removed = db.query(WorkspaceArtifact).filter(WorkspaceArtifact.root_id == root.id).delete()
     _fts_delete_root(db, str(root.id))
+    packs_removed = _purge_derived_context_packs(db, root)
     root.active = False
     db.commit()
-    return {"id": str(root.id), "label": root.label, "path": root.path, "active": False, "indexed_removed": removed}
+    return {"id": str(root.id), "label": root.label, "path": root.path, "active": False,
+            "indexed_removed": removed, "context_packs_removed": packs_removed}
+
+
+def _purge_derived_context_packs(db: Session, root: WorkspaceRoot) -> int:
+    """Delete context packs derived from a root's content when the root is revoked."""
+    from app.models.context_pack import ContextPack
+
+    removed = 0
+    try:
+        rows = db.query(ContextPack).all()
+    except Exception:  # noqa: BLE001 - table may not exist in isolated unit tests
+        return 0
+    for pack in rows:
+        content = pack.content if isinstance(pack.content, dict) else {}
+        target = content.get("target") if isinstance(content, dict) else None
+        refs = content.get("refs") if isinstance(content, dict) else None
+        derived_from_root = (
+            content.get("root_id") == str(root.id)
+            or (isinstance(target, dict) and target.get("path") == root.path)
+            or (isinstance(refs, list) and any(isinstance(r, dict) and r.get("root_id") == str(root.id) for r in refs))
+        )
+        if derived_from_root:
+            db.delete(pack)
+            removed += 1
+    return removed
 
 
 # ---------------------------------------------------------------------------
@@ -275,6 +301,23 @@ def _classify(rel_path: str, name: str) -> tuple[Optional[str], str]:
     return language, "other"
 
 
+_SECRET_REDACTIONS = (
+    (re.compile(r"sk-[A-Za-z0-9_\-]{16,}"), "[REDACTED_KEY]"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "[REDACTED_TOKEN]"),
+    (re.compile(r"AKIA[0-9A-Z]{16}"), "[REDACTED_AWS_KEY]"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
+    (re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b\s*[:=]\s*[\"\']?[^\s\"\']{6,}"), r"\1=[REDACTED]"),
+)
+
+
+def redact_secrets(text_value: str) -> str:
+    """Redact secret-looking values from excerpts before they are stored/returned."""
+    out = text_value or ""
+    for pattern, replacement in _SECRET_REDACTIONS:
+        out = pattern.sub(replacement, out)
+    return out
+
+
 def _read_excerpt(path: Path, max_excerpt: int) -> Optional[str]:
     try:
         if path.stat().st_size > TEXT_READ_MAX_BYTES:
@@ -284,7 +327,7 @@ def _read_excerpt(path: Path, max_excerpt: int) -> Optional[str]:
         if b"\x00" in raw[:1024]:
             return None
         text_value = raw.decode("utf-8", errors="ignore")
-        return text_value[:max_excerpt] or None
+        return redact_secrets(text_value)[:max_excerpt] or None
     except OSError:
         return None
 

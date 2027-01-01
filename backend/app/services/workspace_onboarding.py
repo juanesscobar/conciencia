@@ -237,8 +237,17 @@ def persist_context_pack(db: Session, report: dict) -> dict:
     from app.models.context_pack import ContextPack
 
     target = report["target"]
+    root = None
+    try:
+        for candidate in workspace_registry.list_roots(db):
+            if candidate.get("path") == target.get("path"):
+                root = candidate
+                break
+    except Exception:  # noqa: BLE001
+        root = None
     content = {
         "kind": "onboarding",
+        "root_id": root["id"] if root else None,
         "target": target,
         "stack": report["stack"],
         "git": report["git"],
