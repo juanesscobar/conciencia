@@ -15,7 +15,7 @@ from typing import Any, Optional
 from sqlalchemy.orm import Session
 
 MANIFEST_KIND = "conciencia.workspace.manifest"
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 
 SECRET_WORDS = (
     "password", "passwd", "secret", "token", "api_key", "apikey", "api-key",
@@ -34,6 +34,22 @@ def sanitize(value: Any) -> Any:
         return {k: sanitize(v) for k, v in value.items() if not is_secret_key(str(k))}
     if isinstance(value, list):
         return [sanitize(v) for v in value]
+    return value
+
+
+def sanitize_text(value):
+    """Redact secret-looking substrings in textual values (not only field names)."""
+    if isinstance(value, str):
+        try:
+            from app.services.workspace_registry import redact_secrets
+
+            return redact_secrets(value)
+        except Exception:  # noqa: BLE001
+            return value
+    if isinstance(value, dict):
+        return {k: sanitize_text(v) for k, v in value.items() if not is_secret_key(str(k))}
+    if isinstance(value, list):
+        return [sanitize_text(v) for v in value]
     return value
 
 
@@ -113,13 +129,39 @@ def build_manifest(db: Session) -> dict:
         for w in db.query(Workflow).order_by(Workflow.name.asc()).all()
     ]
 
+    from app.models.connect import Schedule
+    from app.models.deliverable import Deliverable
+    from app.models.mission import Mission
+
+    missions = [
+        {"name": sanitize_text(mi.name), "objective": sanitize_text(mi.objective), "type": mi.type,
+         "status": mi.status, "outcome": sanitize_text(mi.outcome or {})}
+        for mi in db.query(Mission).order_by(Mission.created_at.desc()).limit(100).all()
+    ]
+    deliverables = [
+        {"title": sanitize_text(d.title), "description": sanitize_text(d.description),
+         "type": getattr(d.type, "value", str(d.type)), "status": getattr(d.status, "value", str(d.status)),
+         "external_id": d.external_id, "url": d.url}
+        for d in db.query(Deliverable).order_by(Deliverable.created_at.desc()).limit(100).all()
+    ]
+    schedules = [
+        {"name": sc.name, "kind": sc.kind, "interval_minutes": sc.interval_minutes, "root_ref": sc.root_ref}
+        for sc in db.query(Schedule).order_by(Schedule.created_at.asc()).all()
+    ]
     payload = {
         "workspaces": workspaces,
-        "projects": projects,
+        "projects": sanitize_text(projects),
         "settings": settings,
         "context_packs": context_packs,
         "agents": agents,
         "workflows": workflows,
+        "missions": missions,
+        "deliverables": deliverables,
+        "schedules": schedules,
+        "meta": {"caches_excluded": ["workspace_artifacts", "workspace_fts"],
+                 "irreplaceable_sections": ["workspaces", "projects", "context_packs", "missions",
+                                            "deliverables", "settings", "agents", "workflows", "schedules"],
+                 "secrets_excluded": True},
     }
     return {
         "manifest_version": MANIFEST_VERSION,
@@ -132,8 +174,27 @@ def build_manifest(db: Session) -> dict:
     }
 
 
-def export_manifest(db: Session, *, path: Optional[str] = None) -> dict:
-    manifest = build_manifest(db)
+SECTION_KEYS = ("workspaces", "projects", "settings", "context_packs", "agents", "workflows",
+                "missions", "deliverables", "schedules")
+
+
+def filter_sections(manifest: dict, sections: Optional[list[str]]) -> dict:
+    """Return a manifest restricted to the requested payload sections (checksum recomputed)."""
+    if not sections:
+        return manifest
+    wanted = {sec.strip() for sec in sections if sec and sec.strip()}
+    unknown = sorted(wanted - set(SECTION_KEYS))
+    if unknown:
+        raise ValueError(f"unknown manifest section(s): {', '.join(unknown)}")
+    payload = {k: v for k, v in manifest["payload"].items() if k in wanted or k == "meta"}
+    out = dict(manifest)
+    out["payload"] = payload
+    out["checksum"] = checksum(payload)
+    return out
+
+
+def export_manifest(db: Session, *, path: Optional[str] = None, sections: Optional[list[str]] = None) -> dict:
+    manifest = filter_sections(build_manifest(db), sections)
     if path:
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(manifest, fh, indent=2, ensure_ascii=False, default=str)
@@ -149,8 +210,9 @@ def validate_manifest(manifest: dict) -> dict:
         raise ValueError("manifest must be a JSON object")
     if manifest.get("kind") != MANIFEST_KIND:
         raise ValueError(f"unsupported manifest kind: {manifest.get('kind')!r}")
-    if manifest.get("manifest_version") != MANIFEST_VERSION:
-        raise ValueError(f"unsupported manifest version: {manifest.get('manifest_version')!r}")
+    version = manifest.get("manifest_version")
+    if version not in (1, MANIFEST_VERSION):
+        raise ValueError(f"unsupported manifest version: {version!r}")
     payload = manifest.get("payload")
     if not isinstance(payload, dict):
         raise ValueError("manifest payload is missing")
@@ -173,6 +235,10 @@ def preview_import(db: Session, manifest: dict) -> dict:
         "context_packs": {"new": [], "existing": []},
         "agents_skipped": len(payload.get("agents") or []),
         "workflows_skipped": len(payload.get("workflows") or []),
+        "missions_exported_not_imported": len(payload.get("missions") or []),
+        "deliverables_exported_not_imported": len(payload.get("deliverables") or []),
+        "schedules_available": len(payload.get("schedules") or []),
+        "manifest_version": manifest.get("manifest_version"),
         "secrets_excluded": bool(manifest.get("secrets_excluded")),
         "requires_confirmation": True,
         "applied": False,
@@ -220,14 +286,34 @@ def preview_import(db: Session, manifest: dict) -> dict:
     return plan
 
 
-def import_manifest(db: Session, manifest: dict, *, apply: bool = False) -> dict:
+def _apply_remap(path: str | None, remap: Optional[dict]) -> str | None:
+    if not path or not remap:
+        return path
+    for old in sorted(remap, key=len, reverse=True):
+        if path == old:
+            return remap[old]
+        if path.startswith(old.rstrip("\\/") + "\\") or path.startswith(old.rstrip("/") + "/"):
+            return remap[old].rstrip("\\/") + path[len(old):]
+    return path
+
+
+def import_manifest(db: Session, manifest: dict, *, apply: bool = False,
+                    remap: Optional[dict] = None, sections: Optional[list[str]] = None) -> dict:
     """Import a manifest. Without ``apply=True`` returns the preview only (no changes)."""
     from app.models.context_pack import ContextPack
     from app.models.project import Project
     from app.models.setting import Setting
     from app.services import workspace_registry
 
+    manifest = filter_sections(manifest, sections)
     plan = preview_import(db, manifest)
+    if remap:
+        payload_check = manifest["payload"]
+        plan["remap"] = remap
+        plan["remapped_workspaces"] = [
+            {"from": w.get("path"), "to": _apply_remap(w.get("path"), remap)}
+            for w in (payload_check.get("workspaces") or [])
+        ]
     if not apply:
         return plan
     payload = manifest["payload"]
@@ -252,9 +338,10 @@ def import_manifest(db: Session, manifest: dict, *, apply: bool = False) -> dict
     for ws in payload.get("workspaces") or []:
         if not ws.get("path"):
             continue
+        target_path = _apply_remap(ws["path"], remap) if remap else ws["path"]
         try:
             res = workspace_registry.add_root(
-                db, ws["path"], label=ws.get("label"), kind=ws.get("kind") or "folder",
+                db, target_path, label=ws.get("label"), kind=ws.get("kind") or "folder",
                 exclude_globs=ws.get("exclude_globs") or [],
             )
             if not res.get("existing"):
@@ -262,7 +349,7 @@ def import_manifest(db: Session, manifest: dict, *, apply: bool = False) -> dict
             if ws.get("uid"):
                 from app.models.workspace import WorkspaceRoot as _WR
 
-                row = db.query(_WR).filter(_WR.path == ws.get("path"), _WR.active.is_(True)).first()
+                row = db.query(_WR).filter(_WR.path == target_path, _WR.active.is_(True)).first()
                 if row is not None and not row.uid:
                     row.uid = ws["uid"]
                     db.commit()

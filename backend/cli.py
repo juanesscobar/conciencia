@@ -4902,13 +4902,15 @@ def workspace_recent_cmd(
 @workspace_app.command("export")
 def workspace_export_cmd(
     out: Optional[str] = typer.Option(None, "--out", help="Archivo de salida JSON (sin --out imprime JSON)"),
+    sections: Optional[str] = typer.Option(None, "--sections", help="Subconjunto separado por comas (ej: projects,context_packs)"),
 ):
     """Exporta un Workspace Manifest portable v1 (excluye secretos por construccion)."""
     from app.services import workspace_manifest
 
     db = _make_session()
     try:
-        manifest = workspace_manifest.export_manifest(db, path=out)
+        _sections = [x.strip() for x in sections.split(',') if x.strip()] if sections else None
+        manifest = workspace_manifest.export_manifest(db, path=out, sections=_sections)
         if out:
             payload = manifest["payload"]
             console.print(f"[OK] manifest escrito: {out} (v{manifest['manifest_version']} · projects={len(payload['projects'])} · workspaces={len(payload['workspaces'])} · secrets_excluded={manifest['secrets_excluded']})")
@@ -4922,6 +4924,8 @@ def workspace_export_cmd(
 def workspace_import_cmd(
     file: str = typer.Argument(..., help="Archivo manifest JSON de `conciencia workspace export`"),
     apply: bool = typer.Option(False, "--apply", help="Aplicar cambios (sin esto: solo preview)"),
+    sections: Optional[str] = typer.Option(None, "--sections", help="Subconjunto separado por comas"),
+    remap: Optional[str] = typer.Option(None, "--remap", help="Remapeo de rutas OLD=NEW[,OLD2=NEW2]"),
     json_out: bool = typer.Option(False, "--json"),
 ):
     """Importa un Workspace Manifest: preview por defecto; --apply aplica (nunca sobrescribe ajustes existentes)."""
@@ -4935,7 +4939,14 @@ def workspace_import_cmd(
             console.print(f"Error leyendo manifest: {exc}", style="red")
             raise typer.Exit(1)
         try:
-            result = workspace_manifest.import_manifest(db, manifest, apply=apply)
+            _sections = [x.strip() for x in sections.split(',') if x.strip()] if sections else None
+            _remap = {}
+            if remap:
+                for pair in remap.split(','):
+                    if '=' in pair:
+                        old_p, new_p = pair.split('=', 1)
+                        _remap[old_p.strip()] = new_p.strip()
+            result = workspace_manifest.import_manifest(db, manifest, apply=apply, remap=_remap or None, sections=_sections)
         except ValueError as exc:
             console.print(f"Error: {exc}", style="red")
             raise typer.Exit(1)
@@ -5244,7 +5255,9 @@ def schedule_remove_cmd(ref: str = typer.Argument(...), json_out: bool = typer.O
 
 @app.command("home")
 def home_cmd(json_out: bool = typer.Option(False, "--json")):
-    """Daily workspace intelligence brief (deterministic): estado, proyectos, cambios, diagnosticos, connect, mantenimiento."""
+    """Daily workspace intelligence brief (Rich UI; deterministic; --json for scripts)."""
+    from rich.panel import Panel
+
     from app.services import workspace_intelligence
 
     db = _make_session()
@@ -5253,17 +5266,44 @@ def home_cmd(json_out: bool = typer.Option(False, "--json")):
         if json_out:
             _json(brief)
             return
-        console.print("[bold cyan]Conciencia home[/bold cyan]")
         st = brief["state"]
-        console.print(f"State: {st['status']} \u00b7 roots={st['roots']} \u00b7 artifacts={st['artifacts']}")
+        conn = brief.get("connect") or {}
+        dev = conn.get("device") or {}
+        header = (f"Conciencia {CLI_VERSION}  |  {st['status']}  |  roots {st['roots']}  |  "
+                  f"artifacts {st['artifacts']}  |  packs {brief.get('context_packs', 0)}")
+        console.print(Panel.fit(header, title="conciencia home"))
+        dev_txt = ((dev.get("name", "device") + " " + (dev.get("fingerprint") or "")[:8]) if dev
+                   else "none (conciencia connect devices)")
+        console.print(f"[bold]Device[/bold] {dev_txt}  |  Connect remote: {conn.get('remote', 'not_available')}")
         cur = brief.get("current_project") or {}
-        console.print(f"Current: {cur.get('name', '-')}")
-        for d in brief["diagnostics"]:
-            console.print(f"  doctor {d['root']}: {d['state']}")
-        for rc in brief["recent_changes"]:
+        console.print(f"[bold]Current project[/bold] {cur.get('name', '-')}")
+        policies = conn.get("policies") or []
+        if policies:
+            ws_table = Table(title="Workspaces")
+            ws_table.add_column("Label", style="cyan")
+            ws_table.add_column("Policy")
+            for pol in policies:
+                ws_table.add_row(str(pol.get("label")), str(pol.get("policy")))
+            console.print(ws_table)
+        for g in (brief.get("related_projects") or [])[:5]:
+            console.print(f"  related: {g.get('remote')} -> {', '.join(g.get('labels') or [])}")
+        pend = brief.get("pending") or {}
+        console.print(f"[bold]Pending[/bold] approvals={pend.get('approvals', 0)} active_missions={pend.get('active_missions', 0)}")
+        for m in (brief.get("missions_active") or [])[:3]:
+            console.print(f"  - mission: {m.get('status', '')} {m.get('name', '')}".rstrip())
+        diag = brief.get("diagnostics") or []
+        if diag:
+            console.print("[bold]Diagnostics[/bold] " + " | ".join(f"{d['root']}={d['state']}" for d in diag[:6]))
+        for rc in (brief.get("recent_changes") or [])[:5]:
             console.print(f"  recent: {rc.get('rel_path')} ({rc.get('mtime')})")
-        for a in brief["recommended_actions"][:5]:
-            console.print(f"  action: {a['action']} [{a['source']}]")
+        console.print(f"[bold]Runtimes[/bold] {brief.get('runtimes', '-')}")
+        for up in (brief.get("upcoming_maintenance") or [])[:3]:
+            console.print(f"  maintenance: {up.get('kind')} ({up.get('ref')}) next={up.get('next_run_at')}")
+        if brief.get("recommended_actions"):
+            console.print("[bold]Quick actions[/bold]")
+            for act in brief["recommended_actions"][:5]:
+                console.print(f"  - {act.get('action')} [{act.get('source')}]")
+        console.print("Quick: conciencia workspace scan | conciencia workspace doctor | conciencia home --json")
     finally:
         db.close()
 
@@ -5369,6 +5409,97 @@ def schedule_install_cmd(
             console.print(f"  {k}: {v}")
     finally:
         db.close()
+
+
+backup_app = typer.Typer(help="Backups locales verificados de la base SQLite (Phase D).")
+restore_app = typer.Typer(help="Restauracion verificada desde backup (preview por defecto).")
+app.add_typer(backup_app, name="backup")
+app.add_typer(restore_app, name="restore")
+
+
+@backup_app.command("create")
+def backup_create_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Crea un backup local de la DB SQLite (backups/backup-<ts>.db + sha256)."""
+    from app.services import backup_service
+
+    try:
+        meta = backup_service.create_backup()
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(meta)
+        return
+    console.print(f"[OK] backup {meta['id']} sha256={meta['sha256'][:16]}... size={meta['size_bytes']} counts={meta['counts']}")
+
+
+@backup_app.command("list")
+def backup_list_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Lista backups locales."""
+    from app.services import backup_service
+
+    rows = backup_service.list_backups()
+    if json_out:
+        _json(rows)
+        return
+    if not rows:
+        console.print("No backups. Crear con: conciencia backup create", style="yellow")
+        return
+    for back in rows:
+        console.print(f"{back.get('id')} {back.get('created_at')} sha256={str(back.get('sha256'))[:12]} size={back.get('size_bytes')}")
+
+
+@backup_app.command("verify")
+def backup_verify_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Verifica sha256 + integrity_check + tablas nucleo del backup."""
+    from app.services import backup_service
+
+    try:
+        res = backup_service.verify_backup(ref)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(res)
+        return
+    console.print(f"verify {res['backup']}: ok={res['ok']} checks={res['checks']}")
+    if not res["ok"]:
+        raise typer.Exit(1)
+
+
+@restore_app.command("preview")
+def restore_preview_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Muestra que haria el restore (no modifica nada)."""
+    from app.services import backup_service
+
+    try:
+        res = backup_service.restore_preview(ref)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(res)
+        return
+    console.print(f"restore preview: backup={res['backup'].get('id')} -> {res['target_db']}")
+    console.print(f"  current={res['current_counts']}")
+    console.print(f"  backup ={res['backup_counts']}")
+    console.print("Preview only. Aplicar con: conciencia restore apply <ref>")
+
+
+@restore_app.command("apply")
+def restore_apply_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Restaura el backup sobre la DB actual (crea antes un safety backup automatico)."""
+    from app.services import backup_service
+
+    try:
+        res = backup_service.restore_apply(ref)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(res)
+        return
+    console.print(f"[OK] restored {res['backup']} -> {res['target_db']} (safety backup: {res.get('safety_backup')})")
 
 
 @mcp_app.command("serve")

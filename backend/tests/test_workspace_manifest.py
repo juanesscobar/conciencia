@@ -37,7 +37,7 @@ def test_export_excludes_secrets_and_has_checksum(db, tmp_path):
     _seed(db, tmp_path)
     manifest = workspace_manifest.build_manifest(db)
     blob = json.dumps(manifest)
-    assert manifest["manifest_version"] == 1
+    assert manifest["manifest_version"] == workspace_manifest.MANIFEST_VERSION
     assert manifest["kind"] == "conciencia.workspace.manifest"
     assert manifest["secrets_excluded"] is True
     assert manifest["checksum"] == workspace_manifest.checksum(manifest["payload"])

@@ -13,18 +13,27 @@ from sqlalchemy.orm import Session
 from app.services import workspace_registry
 
 
+REPO_ALIASES = {
+    "github.com/juanesscobar/mission-control": "github.com/juanesscobar/conciencia",
+}
+
+
 def normalize_remote(url: str) -> str:
-    """Normalize git remote URL to host/owner/repo (lowercase, no .git)."""
+    """Normalize git remote URL to host/owner/repo (lowercase, no .git, known renames mapped)."""
     u = (url or "").strip()
     if not u:
         return ""
+    out = None
     m = re.match(r"^(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+?)(?:\.git)?/?$", u)
     if m:
-        return f"{m.group(1).lower()}/{m.group(2).strip('/').lower()}"
-    m = re.match(r"^(?:[^@]+@)?([^:]+):(.+?)(?:\.git)?/?$", u)
-    if m:
-        return f"{m.group(1).lower()}/{m.group(2).strip('/').lower()}"
-    return u.lower().rstrip("/")
+        out = f"{m.group(1).lower()}/{m.group(2).strip('/').lower()}"
+    if out is None:
+        m = re.match(r"^(?:[^@]+@)?([^:]+):(.+?)(?:\.git)?/?$", u)
+        if m:
+            out = f"{m.group(1).lower()}/{m.group(2).strip('/').lower()}"
+    if out is None:
+        out = u.lower().rstrip("/")
+    return REPO_ALIASES.get(out, out)
 
 
 def git_remote_urls(path: str | Path) -> list[str]:
@@ -119,8 +128,11 @@ def workspace_insights(db: Session, *, inactive_days: int = 30) -> dict:
         items = db.query(WorkspaceArtifact).filter(WorkspaceArtifact.sha256 == sha).limit(5).all()
         observed["duplicates"].append({"sha256": sha[:16], "count": int(count),
                                        "paths": [i.rel_path for i in items]})
-    if observed["duplicates"]:
-        recommendations.append(f"{len(observed['duplicates'])} duplicated file hashes detected (exact duplicates; no automatic deletion)")
+    dup_sub = (db.query(WorkspaceArtifact.sha256).filter(WorkspaceArtifact.sha256.isnot(None))
+               .group_by(WorkspaceArtifact.sha256).having(func.count(WorkspaceArtifact.id) > 1).subquery())
+    observed["duplicates_total"] = int(db.query(func.count()).select_from(dup_sub).scalar() or 0)
+    if observed["duplicates_total"]:
+        recommendations.append(f"{observed['duplicates_total']} duplicated file hashes detected (exact duplicates; no automatic deletion)")
 
     return {
         "observed": observed,
@@ -183,6 +195,15 @@ def discover_candidates(path: str | Path, *, max_candidates: int = 12) -> dict:
             "note": "read-only preview; index explicitly with: conciencia workspace add <path>"}
 
 
+def _pack_count(db: Session) -> int:
+    try:
+        from app.models.context_pack import ContextPack
+
+        return int(db.query(ContextPack).count())
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def daily_brief(db: Session, cwd: Optional[str] = None) -> dict:
     """Daily workspace intelligence brief: deterministic, reusable by CLI, MCP and future Hub."""
     from app.services import device_identity, scheduler_service, workspace_service
@@ -217,6 +238,7 @@ def daily_brief(db: Session, cwd: Optional[str] = None) -> dict:
         "current_project": home.get("current"),
         "related_projects": ins.get("observed", {}).get("related_groups", []),
         "recent_changes": recent.get("items", [])[:5],
+        "context_packs": _pack_count(db),
         "pending": {"approvals": home.get("pending_approvals", 0), "active_missions": home.get("active_missions", 0)},
         "diagnostics": diagnostics,
         "missions_active": home.get("active_work", [])[:5],
