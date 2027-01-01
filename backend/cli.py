@@ -80,6 +80,8 @@ app.add_typer(lead_app, name="lead")
 app.add_typer(project_app, name="project")
 workspace_app = typer.Typer(help="Workspace: roots autorizados, inventario, busqueda local y diagnostico (Intelligent Workspace P0).")
 app.add_typer(workspace_app, name="workspace")
+mcp_app = typer.Typer(help="Conciencia MCP server (stdio, read-only) - P1.")
+app.add_typer(mcp_app, name="mcp")
 app.add_typer(work_app, name="work")
 app.add_typer(report_app, name="report")
 app.add_typer(connection_app, name="connection")
@@ -4778,6 +4780,55 @@ def workspace_summary_cmd(
         console.print("Sources:")
         for sref in summary["sources"][:12]:
             console.print(f"  - {sref['kind']}: {sref['ref']}")
+    finally:
+        db.close()
+
+
+
+@mcp_app.command("serve")
+def mcp_serve_cmd():
+    """Servidor MCP local por STDIO (solo lectura; sin puertos, sin API keys, sin cuenta)."""
+    from app.services import mcp_server
+
+    code = mcp_server.serve(session_factory=_make_session)
+    raise typer.Exit(code)
+
+
+@workspace_app.command("onboard")
+def workspace_onboard_cmd(
+    path: str = typer.Argument(..., help="Carpeta del proyecto a analizar (solo lectura, no ejecuta nada)"),
+    out: Optional[str] = typer.Option(None, "--out", help="Guardar reporte markdown en este archivo"),
+    context_pack: bool = typer.Option(True, "--context-pack/--no-context-pack", help="Persistir un ContextPack local del onboarding"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Reporte de onboarding read-only: stack, manifiestos, arquitectura, config, tests, seguridad."""
+    from app.services import workspace_onboarding
+
+    db = _make_session()
+    try:
+        try:
+            report = workspace_onboarding.build_onboarding_report(db, path)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        pack = None
+        if context_pack:
+            try:
+                pack = workspace_onboarding.persist_context_pack(db, report)
+                report["context_pack"] = pack
+            except Exception as exc:  # noqa: BLE001 - onboarding must not fail on the DB write
+                report["warnings"] = list(report.get("warnings") or []) + [f"context pack not saved: {type(exc).__name__}"]
+        if json_out:
+            _json(report)
+            return
+        markdown = workspace_onboarding.render_onboarding_markdown(report)
+        if out:
+            Path(out).write_text(markdown, encoding="utf-8")
+            console.print(f"[OK] onboarding report written: {out}")
+        else:
+            console.print(markdown)
+        if pack:
+            console.print(f"Context pack: {pack['id']} ({pack['title']})")
     finally:
         db.close()
 
