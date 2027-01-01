@@ -100,7 +100,7 @@ app.add_typer(runtime_app, name="runtime")
 
 console = Console()
 
-CLI_VERSION = "0.6.1"
+CLI_VERSION = "0.7.0"
 _LANG_OVERRIDE: Optional[str] = None
 
 
@@ -759,6 +759,28 @@ def project_root(
         project_list(json_out=json_out)
 
 
+def _project_git_meta(db, project):
+    """Git metadata for a project linked to an active workspace root (IW-005)."""
+    try:
+        from pathlib import Path as _Path
+
+        from app.services import workspace_registry
+
+        root = db.query(workspace_registry.WorkspaceRoot).filter(
+            workspace_registry.WorkspaceRoot.project_id == project.id,
+            workspace_registry.WorkspaceRoot.active.is_(True),
+        ).first()
+        if root is None:
+            return None
+        facts = workspace_registry.git_facts(_Path(root.path))
+        if not facts.get("is_repo"):
+            return {"is_repo": False}
+        return {"is_repo": True, "branch": facts.get("branch"), "head": facts.get("head"),
+                "dirty_files": facts.get("dirty_files"), "last_commit_at": facts.get("last_commit_at")}
+    except Exception:  # noqa: BLE001 - git metadata is best effort
+        return None
+
+
 @project_app.command("list")
 def project_list(json_out: bool = typer.Option(False, "--json")):
     """Lista proyectos del workspace con el proyecto actual resaltado."""
@@ -783,6 +805,7 @@ def project_list(json_out: bool = typer.Option(False, "--json")):
                 "category": project.category.value if hasattr(project.category, "value") else str(project.category),
                 "github_repo": project.github_repo,
                 "tech_stack": project.tech_stack or [],
+                "git": _project_git_meta(db, project),
                 "current": bool(current_name and project.name.lower() == current_name.lower()),
             })
         if json_out:
@@ -2180,27 +2203,10 @@ def _navigator_search(db, query: str, limit: int = 8) -> dict:
 
 
 def _shell_agent_boundary(raw: str) -> dict:
-    body = raw[1:].strip()
-    if not body:
-        return {
-            "route": "agent_boundary",
-            "status": "needs_input",
-            "message": "Use @runtime task, for example: @codex inspect frontend",
-        }
-    parts = body.split(maxsplit=1)
-    runtime = parts[0].lower()
-    task = parts[1] if len(parts) > 1 else ""
-    return {
-        "route": "agent_boundary",
-        "runtime": runtime,
-        "task": task,
-        "status": "proposed",
-        "message": (
-            "Agent routing is prepared through canonical mission/runtime services; "
-            "no direct shell execution was started."
-        ),
-        "next": f'conciencia ask "{task}" --yes' if task else "conciencia runtime",
-    }
+    """Parse '@runtime task'. Delegates to the deterministic router (IW-001/002)."""
+    from app.services import shell_router
+
+    return shell_router.route_prefix_runtime(raw)
 
 
 @app.command("actions")
@@ -2243,39 +2249,75 @@ def nav_cmd(
         db.close()
 
 
+def _shell_dispatch(result: dict, json_out: bool) -> None:
+    """Dispatch a router contract to canonical CLI commands (no arbitrary execution)."""
+    kind = result.get("kind")
+    intent = result.get("intent")
+    if kind in {"ambiguous", "unsupported", "requires_ai", "requires_authorization", "empty"}:
+        console.print(result.get("message") or "No pude interpretar la entrada.", style="yellow")
+        for suggestion in (result.get("suggestions") or [])[:5]:
+            console.print(f"  - {suggestion}")
+        return
+    if intent == "help":
+        actions_cmd(query=None, json_out=json_out)
+    elif intent == "search.files":
+        nav_cmd(query=(result.get("args") or {}).get("query", ""), json_out=json_out)
+    elif intent == "ask.mission":
+        ask_cmd(text=(result.get("args") or {}).get("query", ""), json_out=json_out)
+    elif intent == "runtime.route":
+        payload = {"route": "agent_boundary", "runtime": (result.get("args") or {}).get("runtime"),
+                   "task": (result.get("args") or {}).get("task", ""), "status": "proposed",
+                   "message": result.get("message"), "next": result.get("command")}
+        if json_out:
+            _json(payload)
+        else:
+            console.print(payload["message"])
+            console.print(f"Next: {payload['next']}")
+    elif intent == "attention.list":
+        approvals_list(json_out=json_out)
+    elif intent == "projects.list":
+        project_list(json_out=json_out)
+    elif intent == "workspace.summary":
+        workspace_summary_cmd(None, json_out=json_out)
+    elif intent == "projects.diagnose":
+        workspace_doctor_cmd(None, json_out=json_out)
+    elif intent == "agents.status":
+        runtime_list(json_out=json_out)
+    elif intent == "missions.pending":
+        mission_list(json_out=json_out)
+    elif intent == "files.recent":
+        workspace_summary_cmd(None, json_out=json_out)
+    else:
+        command = result.get("command")
+        console.print(f"Next: {command}" if command else "No handler for this intent yet.")
+
+
 @app.command("shell")
 def shell_cmd(json_out: bool = typer.Option(False, "--json")):
-    """Shell liviano: / busca, > pregunta, @ prepara runtime, ! muestra atencion."""
+    """Shell liviano: / busca, > pregunta, @ runtime, ! atencion, ? ayuda + intents ES/EN/PT."""
     if not sys.stdin.isatty():
         console.print("conciencia shell requiere TTY interactiva. Usa nav/ask/approvals para scripts.", style="yellow")
         raise typer.Exit(1)
+    from app.services import shell_router
+
     console.print("CONCIENCIA")
     console.print("/ search  > ask  @ runtime  ! attention  ? help  q quit")
     while True:
-        raw = typer.prompt("conciencia").strip()
-        if raw in {"q", "quit", "exit"}:
+        try:
+            raw = typer.prompt("conciencia")
+        except Exception:  # noqa: BLE001 - EOF / Ctrl-C / Abort
             return
-        if raw in {"?", "help"}:
-            actions_cmd(query=None, json_out=json_out)
+        if not raw or not raw.strip():
             continue
-        if raw.startswith("/"):
-            nav_cmd(query=raw[1:].strip(), json_out=json_out)
+        if raw.strip().lower() in shell_router.QUIT_WORDS:
+            return
+        result = shell_router.route_input(raw)
+        try:
+            _shell_dispatch(result, json_out)
+        except typer.Exit:
             continue
-        if raw.startswith(">"):
-            ask_cmd(text=raw[1:].strip(), json_out=json_out)
-            continue
-        if raw.startswith("!"):
-            approvals_list(json_out=json_out)
-            continue
-        if raw.startswith("@"):
-            payload = _shell_agent_boundary(raw)
-            if json_out:
-                _json(payload)
-            else:
-                console.print(payload["message"])
-                console.print(f"Next: {payload['next']}")
-            continue
-        console.print("Unknown input. Type ? for commands.", style="yellow")
+        except Exception as exc:  # noqa: BLE001 - the shell never closes on an error
+            console.print(f"Error: {type(exc).__name__}: {exc}", style="red")
 
 
 @app.command("ask")

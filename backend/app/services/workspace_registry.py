@@ -340,25 +340,41 @@ def scan_root(
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_excerpt: int = DEFAULT_MAX_EXCERPT,
     hash_max_bytes: int = DEFAULT_HASH_MAX_BYTES,
+    force: bool = False,
 ) -> dict:
-    """Walk one authorized root and rebuild its artifact index. Never runs project code."""
+    """Walk one authorized root and update its artifact index incrementally (v0.7.0).
+
+    Unchanged files (same size + mtime within 1s) are reused without re-reading; new/changed
+    files are re-hashed and re-extracted; deleted files are removed. Never runs project code.
+    """
+    import uuid as _uuid
+
     started = time.time()
     base = canonical_path(root.path)
     if not base.exists() or not base.is_dir():
         raise ValueError(f"root path no longer exists: {base}")
 
     exclude_globs = list(root.exclude_globs or [])
+    existing = {}
+    if not force:
+        for row in db.query(WorkspaceArtifact).filter(WorkspaceArtifact.root_id == root.id).all():
+            existing[row.rel_path] = row
+
     stats = {"files": 0, "bytes": 0, "dirs": 0, "skipped_excluded": 0, "skipped_secret": 0,
-             "truncated": False, "errors": 0, "duration_ms": 0}
-    artifacts: list[WorkspaceArtifact] = []
-    stack: list[Path] = [base]
+             "truncated": False, "errors": 0, "duration_ms": 0,
+             "reused": 0, "new": 0, "updated": 0, "removed": 0}
+    seen: set[str] = set()
+    new_rows: list[dict] = []
+    updates: list[dict] = []
+    fts_rows: list[dict] = []
+    pending_dirs: list[Path] = [base]
     now = _now()
 
-    while stack:
+    while pending_dirs:
         if stats["files"] >= max_files or stats["bytes"] >= max_bytes:
             stats["truncated"] = True
             break
-        current = stack.pop()
+        current = pending_dirs.pop()
         try:
             entries = sorted(os.scandir(current), key=lambda e: e.name.lower())
         except OSError:
@@ -371,14 +387,9 @@ def scan_root(
                 stats["skipped_excluded"] += 1
                 continue
             try:
-                is_symlink = entry.is_symlink()
-            except OSError:
-                stats["errors"] += 1
-                continue
-            if is_symlink:
-                stats["skipped_excluded"] += 1
-                continue
-            try:
+                if entry.is_symlink():
+                    stats["skipped_excluded"] += 1
+                    continue
                 is_dir = entry.is_dir(follow_symlinks=False)
             except OSError:
                 stats["errors"] += 1
@@ -388,7 +399,7 @@ def scan_root(
                     stats["skipped_excluded"] += 1
                     continue
                 stats["dirs"] += 1
-                stack.append(Path(entry.path))
+                pending_dirs.append(Path(entry.path))
                 continue
             if _is_excluded_file(name):
                 stats["skipped_secret"] += 1
@@ -401,6 +412,16 @@ def scan_root(
             if stats["files"] >= max_files or stats["bytes"] + st.st_size > max_bytes:
                 stats["truncated"] = True
                 break
+            stats["files"] += 1
+            stats["bytes"] += int(st.st_size)
+            mtime_dt = datetime.utcfromtimestamp(st.st_mtime)
+            prev = existing.get(rel)
+            if (prev is not None and not force and int(prev.size or 0) == int(st.st_size)
+                    and prev.mtime is not None and abs((prev.mtime - mtime_dt).total_seconds()) < 1):
+                stats["reused"] += 1
+                seen.add(rel)
+                fts_rows.append({"rp": rel, "ex": prev.content_excerpt or "", "rid": str(root.id), "aid": str(prev.id)})
+                continue
             language, category = _classify(rel, name)
             digest = None
             if st.st_size <= hash_max_bytes:
@@ -413,26 +434,36 @@ def scan_root(
                 except OSError:
                     stats["errors"] += 1
             excerpt = _read_excerpt(Path(entry.path), max_excerpt) if category in {"code", "docs", "config", "test"} else None
-            artifacts.append(WorkspaceArtifact(
-                root_id=root.id,
-                rel_path=rel,
-                kind="file",
-                size=int(st.st_size),
-                mtime=datetime.utcfromtimestamp(st.st_mtime),
-                sha256=digest,
-                language=language,
-                category=category,
-                content_excerpt=excerpt,
-                indexed_at=now,
-            ))
-            stats["files"] += 1
-            stats["bytes"] += int(st.st_size)
+            seen.add(rel)
+            if prev is not None:
+                stats["updated"] += 1
+                updates.append({"id": prev.id, "size": int(st.st_size), "mtime": mtime_dt, "sha256": digest,
+                                "language": language, "category": category, "content_excerpt": excerpt,
+                                "indexed_at": now})
+                art_id = prev.id
+            else:
+                stats["new"] += 1
+                art_id = _uuid.uuid4()
+                new_rows.append({"id": art_id, "root_id": root.id, "rel_path": rel, "kind": "file",
+                                 "size": int(st.st_size), "mtime": mtime_dt, "sha256": digest,
+                                 "language": language, "category": category, "content_excerpt": excerpt,
+                                 "indexed_at": now})
+            fts_rows.append({"rp": rel, "ex": excerpt or "", "rid": str(root.id), "aid": str(art_id)})
 
-    db.query(WorkspaceArtifact).filter(WorkspaceArtifact.root_id == root.id).delete()
-    for i in range(0, len(artifacts), 500):
-        db.add_all(artifacts[i:i + 500])
+    removed_paths = [rp for rp in existing if rp not in seen]
+    for i in range(0, len(removed_paths), 500):
+        db.query(WorkspaceArtifact).filter(
+            WorkspaceArtifact.root_id == root.id,
+            WorkspaceArtifact.rel_path.in_(removed_paths[i:i + 500]),
+        ).delete(synchronize_session=False)
+    stats["removed"] = len(removed_paths)
+
+    if updates:
+        db.bulk_update_mappings(WorkspaceArtifact, updates)
+    if new_rows:
+        db.bulk_insert_mappings(WorkspaceArtifact, new_rows)
     db.flush()
-    _fts_rebuild_root(db, str(root.id), artifacts)
+    _fts_rebuild_rows(db, str(root.id), fts_rows)
 
     stats["duration_ms"] = int((time.time() - started) * 1000)
     stats["stack"] = detect_stack(base)
@@ -442,18 +473,47 @@ def scan_root(
     return stats
 
 
-def detect_stack(path: Path) -> dict:
-    """Detect project stack from marker files. Read-only, no project code executed."""
-    markers = []
-    try:
-        names = {p.name for p in Path(path).iterdir() if p.is_file()}
-    except OSError:
-        names = set()
-    for marker, stack in STACK_MARKERS.items():
-        if marker in names:
-            markers.append({"marker": marker, "stack": stack})
+def detect_stack(path: Path, *, max_depth: int = 2, max_projects: int = 30) -> dict:
+    """Detect stack from the root and nested manifests (monorepos). Read-only; no code executed."""
+    root = Path(path)
+    markers: list[dict] = []
+    projects: list[dict] = []
+    pending: list[tuple[Path, int]] = [(root, 0)]
+    visited = 0
+    while pending and visited < max_projects * 8:
+        current, depth = pending.pop(0)
+        visited += 1
+        try:
+            entries = sorted(current.iterdir(), key=lambda x: x.name.lower())
+        except OSError:
+            continue
+        names = {x.name for x in entries if x.is_file()}
+        dir_markers = []
+        rel_dir = "." if current == root else current.relative_to(root).as_posix()
+        for marker, stack in STACK_MARKERS.items():
+            if marker in names:
+                dir_markers.append({"dir": rel_dir, "marker": marker, "stack": stack})
+        if dir_markers:
+            markers.extend(dir_markers[:12])
+            projects.append({"dir": rel_dir, "stacks": sorted({m["stack"] for m in dir_markers})})
+            if len(projects) >= max_projects:
+                break
+        if depth < max_depth:
+            for entry in entries:
+                if entry.name.startswith(".") or entry.name in EXCLUDED_DIRS:
+                    continue
+                try:
+                    if entry.is_dir() and not entry.is_symlink():
+                        pending.append((entry, depth + 1))
+                except OSError:
+                    continue
     stacks = sorted({m["stack"] for m in markers})
-    return {"markers": markers[:20], "stacks": stacks}
+    return {
+        "markers": markers[:30],
+        "stacks": stacks,
+        "projects": projects[:max_projects],
+        "nested_projects": len([p for p in projects if p["dir"] != "."]),
+    }
 
 
 def _git(cwd: Path, *args: str, timeout: int = 4) -> Optional[str]:
@@ -572,6 +632,20 @@ def _fts_delete_root(db: Session, root_id: str) -> None:
         db.rollback()
 
 
+def _fts_rebuild_rows(db: Session, root_id: str, rows: list[dict]) -> None:
+    """Batch (re)build of the FTS rows for one root (executemany)."""
+    if not _fts_available(db):
+        return
+    try:
+        db.execute(text("DELETE FROM workspace_fts WHERE root_id = :rid"), {"rid": root_id})
+        if rows:
+            db.execute(text("INSERT INTO workspace_fts (rel_path, excerpt, root_id, artifact_id) "
+                            "VALUES (:rp, :ex, :rid, :aid)"), rows)
+        db.commit()
+    except Exception:  # noqa: BLE001 - search falls back to LIKE
+        db.rollback()
+
+
 def _fts_rebuild_root(db: Session, root_id: str, artifacts: list[WorkspaceArtifact]) -> None:
     if not _fts_available(db):
         return
@@ -682,22 +756,24 @@ def search(
             q = q.filter(WorkspaceArtifact.root_id.in_([r for r in root_ids]))
         if category:
             q = q.filter(WorkspaceArtifact.category == category)
-        conds = []
-        for t in like_terms:
-            conds.append(WorkspaceArtifact.rel_path.ilike(t))
-            conds.append(WorkspaceArtifact.content_excerpt.ilike(t))
         from sqlalchemy import or_
 
-        q = q.filter(or_(*conds)) if conds else q
+        # AND across tokens (each token must appear in path or excerpt): no false positives.
+        for t in like_terms:
+            q = q.filter(or_(WorkspaceArtifact.rel_path.ilike(t), WorkspaceArtifact.content_excerpt.ilike(t)))
         rows = [(a, None) for a in q.order_by(WorkspaceArtifact.rel_path.asc()).limit(limit).all()]
 
+    roots_by_id = {}
+    if rows:
+        ids = {a.root_id for a, _ in rows}
+        roots_by_id = {str(r.id): r for r in db.query(WorkspaceRoot).filter(WorkspaceRoot.id.in_(ids)).all()}
     results = []
     seen = set()
     for art, _ in rows:
         if str(art.id) in seen:
             continue
         seen.add(str(art.id))
-        root = db.query(WorkspaceRoot).filter(WorkspaceRoot.id == art.root_id).first()
+        root = roots_by_id.get(str(art.root_id))
         if root is None or not root.active:
             continue
         results.append({

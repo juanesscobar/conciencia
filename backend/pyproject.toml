@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "conciencia-platform"
-version = "0.6.1"
+version = "0.7.0"
 description = "Conciencia Platform - Mission Orchestration Control Plane (CLI: conciencia)"
 requires-python = ">=3.11"
 license = { text = "MIT" }
