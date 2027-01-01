@@ -332,7 +332,7 @@ Una MISIÓN puede interactuar con una aplicación web WebMCP-enabled (que expone
 conciencia webmcp demo --port 8765
 
 # ejecutar un script de acciones contra la app
-conciencia webmcp run http://127.0.0.1:8765 "input:#name:Juan,input:#email:j@x.com,submit,click:#increment"
+conciencia webmcp run http://127.0.0.1:8765 "input:#name:Juan,input:#email:redacted@example.invalid,submit,click:#increment"
 ```
 
 **En workflows/misiones** — un step con `webmcp` ejecuta acciones contra la app sin agente LLM:

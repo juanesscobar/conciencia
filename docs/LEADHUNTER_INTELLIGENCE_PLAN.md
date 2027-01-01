@@ -329,7 +329,7 @@ UI (Leads.tsx, 1335 ln)
 1. **NL parser**: reglas primero (sin API key), LLM como upgrade. Decisión: ¿aceptar DeepSeek para interpretar queries cuando haya key? → sugerido SÍ (fallback silencioso a reglas).
 2. **pgvector en prod**: el server usa Postgres; habilitar extensión requiere privilegio. Decisión: dejar Fase 5 con backend in-memory hasta confirmar.
 3. **Dedupe v2 y leads existentes**: backfill necesario antes de activar índices. Decisión: correr como script idempotente en deploy.
-4. **"Cazar TODO"**: la spec exige scope por defecto; el botón desaparece como acción default → confirmar con Iron Toto que es aceptable.
+4. **"Cazar TODO"**: la spec exige scope por defecto; el botón desaparece como acción default → confirmar con the owner que es aceptable.
 5. **Archivos accidentales en git status**: `AGENTIC-BUSINESS-OS` (0 bytes, artefacto de `notepad file1 file2`) y `_spec_tmp.md` (ya borrado). Sugerencia: borrar `AGENTIC-BUSINESS-OS` y renombrar la spec a `docs/SPEC_LEADHUNTER_INTELLIGENCE.md` (el nombre actual con em-dash `—` complica los scripts en MINGW).
 
 ---

@@ -1,7 +1,7 @@
 {
  "meta": {
   "generated_at": "2026-12-27T03:32:55Z",
-  "gov_src": "C:\\Users\\juane\\.openclaw\\workspace\\mission-control",
+  "gov_src": "C:\\Users\\<user>\\.openclaw\\workspace\\mission-control",
   "database": "mc_gov_harness_g4a"
  },
  "passed": 20,

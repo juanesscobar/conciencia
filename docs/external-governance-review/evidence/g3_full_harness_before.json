@@ -2,7 +2,7 @@
  "meta": {
   "generated_at": "2026-12-27T02:55:18.907159+00:00",
   "python": "3.11.3",
-  "gov_src": "C:\\Users\\juane\\.openclaw\\workspace\\tmp\\g3-before-src",
+  "gov_src": "C:\\Users\\<user>\\.openclaw\\workspace\\tmp\\g3-before-src",
   "database": "mc_gov_harness_g3b"
  },
  "positive_control_passed": true,
