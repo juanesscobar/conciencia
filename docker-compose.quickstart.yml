@@ -23,6 +23,7 @@ services:
       - SECRET_KEY=${SECRET_KEY:?Genera un SECRET_KEY aleatorio en .env (ver comentario del archivo)}
       - LLM_PROVIDER=simulated
       - LLM_MODEL=simulated-deterministic
+      - CONCIENCIA_LOCAL_ADMIN_PASSWORD=${CONCIENCIA_LOCAL_ADMIN_PASSWORD:-}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8080}
     volumes:
       - quickstart_data:/data
