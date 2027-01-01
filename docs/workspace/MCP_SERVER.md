@@ -72,7 +72,7 @@ and renderer.
     "conciencia": {
       "command": "conciencia",
       "args": ["mcp", "serve"],
-      "env": { "CONCIENCIA_HOME": "/home/you/.conciencia" }
+      "env": { "CONCIENCIA_HOME": "/home/<user>/.conciencia" }
     }
   }
 }
@@ -86,7 +86,7 @@ and renderer.
 [mcp_servers.conciencia]
 command = "conciencia"
 args = ["mcp", "serve"]
-env = { CONCIENCIA_HOME = "/home/you/.conciencia" }
+env = { CONCIENCIA_HOME = "/home/<user>/.conciencia" }
 ```
 
 ```json

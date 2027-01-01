@@ -6,7 +6,7 @@
 
 **AI agents are easy to build. Running them reliably in production is the hard part.**
 
-[![Version](https://img.shields.io/badge/version-0.7.0-00ff41?style=flat-square&labelColor=0a0f1a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.7.0b1-00ff41?style=flat-square&labelColor=0a0f1a)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-00ff41?style=flat-square&labelColor=0a0f1a)](LICENSE)
 [![Stack](https://img.shields.io/badge/stack-FastAPI%20%2B%20React-00d9ff?style=flat-square&labelColor=0a0f1a)]()
 [![Tests](https://img.shields.io/badge/tests-508%20green-00ff41?style=flat-square&labelColor=0a0f1a)]()

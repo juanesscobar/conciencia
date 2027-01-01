@@ -37,7 +37,7 @@ Normalisation (light FOCUS mapping, no enterprise machinery):
 | Source | Method | Category | Notes |
 |---|---|---|---|
 | DeepSeek | official billing/usage API or export | llm_api | cross-check `cost_records` sum |
-| Hetzner | Cloud API / invoice export | cloud_infra / hosting_domain | 46.62.196.151 + related servers |
+| Hetzner | Cloud API / invoice export | cloud_infra / hosting_domain | 203.0.113.10 + related servers |
 | Nebius | billing export/API | llm_api / cloud_infra | token factory usage |
 | Crusoe | invoice/export | cloud_infra | if active |
 | Meta Ads | official read-only insights + billing | ads | do not activate ads |

@@ -73,7 +73,7 @@ def _app_version() -> str:
 
         return _dist_version("conciencia-platform")
     except Exception:  # noqa: BLE001 - source checkout without install metadata
-        return "0.7.0"
+        return "0.7.0b1"
 
 
 APP_VERSION = _app_version()

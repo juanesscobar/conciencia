@@ -100,7 +100,7 @@ app.add_typer(runtime_app, name="runtime")
 
 console = Console()
 
-CLI_VERSION = "0.7.0"
+CLI_VERSION = "0.7.0b1"
 _LANG_OVERRIDE: Optional[str] = None
 
 

@@ -168,9 +168,9 @@ def test_iw006_version_is_coherent_070():
     import cli as cli_module
 
     backend = Path(__file__).resolve().parents[1]
-    assert cli_module.CLI_VERSION == "0.7.0"
+    assert cli_module.CLI_VERSION == "0.7.0b1"
     pyproject = (backend / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.7.0"' in pyproject
+    assert 'version = "0.7.0b1"' in pyproject
     res = runner.invoke(app, ["--version"])
     assert "0.7.0" in res.stdout
 

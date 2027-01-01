@@ -45,7 +45,7 @@ Or with a wheel: `python -m venv .venv && .venv\Scripts\pip install conciencia_p
     "conciencia": {
       "command": "conciencia",
       "args": ["mcp", "serve"],
-      "env": { "CONCIENCIA_HOME": "C:/Users/you/.conciencia" }
+      "env": { "CONCIENCIA_HOME": "C:/Users/<user>/.conciencia" }
     }
   }
 }

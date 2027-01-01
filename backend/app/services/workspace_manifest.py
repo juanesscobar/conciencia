@@ -246,6 +246,7 @@ def import_manifest(db: Session, manifest: dict, *, apply: bool = False) -> dict
         known_projects[name.lower()] = project
         created_projects += 1
 
+    db.flush()  # make imported projects visible to workspace_registry._ensure_project (autoflush=False)
     created_roots = 0
     for ws in payload.get("workspaces") or []:
         if not ws.get("path"):

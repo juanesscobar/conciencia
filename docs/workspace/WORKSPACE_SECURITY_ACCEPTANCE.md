@@ -24,7 +24,7 @@ No write/execute tool exists. Static allowlist of 10 tools.
 
 `tests/test_workspace_security.py`:
 
-- Synthetic secrets: `ghp_SYNTHETICTESTTOKEN…` and `s3cr3t-synthetic-pass-0099` placed inside an indexed source
+- Synthetic secrets: `ghp_<REDACTED_FIXTURE>…` and `s3cr3t-synthetic-pass-0099` placed inside an indexed source
   file (`src/config.py`) and in a `.env` file.
 - After `scan`: artifact excerpts contain **no** secret value; `search("SYNTHETICTOKEN")` → 0 results;
   search snippets show `[REDACTED_TOKEN]` / `[REDACTED]`.
