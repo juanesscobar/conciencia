@@ -6,10 +6,10 @@
 
 **AI agents are easy to build. Running them reliably in production is the hard part.**
 
-[![Version](https://img.shields.io/badge/version-0.6.0-00ff41?style=flat-square&labelColor=0a0f1a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.1-00ff41?style=flat-square&labelColor=0a0f1a)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-00ff41?style=flat-square&labelColor=0a0f1a)](LICENSE)
 [![Stack](https://img.shields.io/badge/stack-FastAPI%20%2B%20React-00d9ff?style=flat-square&labelColor=0a0f1a)]()
-[![Tests](https://img.shields.io/badge/tests-140%20green-00ff41?style=flat-square&labelColor=0a0f1a)]()
+[![Tests](https://img.shields.io/badge/tests-508%20green-00ff41?style=flat-square&labelColor=0a0f1a)]()
 [![Made with ❤️](https://img.shields.io/badge/made%20with-❤️-ff4d4d?style=flat-square&labelColor=0a0f1a)]()
 
 [▶ Try the live demo](https://app.conciencia.software) · [Website](https://conciencia.software) · [Docs](docs/ARCHITECTURE.md) · [Usage guide](docs/USAGE.md) · [Contributing](CONTRIBUTING.md)
@@ -53,18 +53,94 @@ agents, tools, state, approvals and a full audit trail.
 
 ---
 
-## 🚀 Quick Start (3 commands)
+## 🚀 Quick Start
+
+Two supported profiles. Pick one — no API keys are required for either.
+
+### A. Local CLI — no Docker (recommended first run)
+
+PowerShell (Windows):
+
+```powershell
+git clone https://github.com/juanesscobar/mission-control.git
+cd mission-control
+.\scripts\install.ps1        # Python >= 3.11; creates .venv, installs, runs setup --local + doctor
+.venv\Scripts\Activate.ps1
+conciencia demo
+```
+
+Bash (Linux / macOS):
 
 ```bash
 git clone https://github.com/juanesscobar/mission-control.git
 cd mission-control
-docker compose up -d --build
+sh scripts/install.sh          # Python >= 3.11; creates .venv, installs, runs setup --local + doctor
+. .venv/bin/activate
+conciencia demo
 ```
 
-Then open `http://localhost` — login with the admin seeded from
-`LOCAL_ADMIN_PASSWORD` (see `.env.example`).
+Manual equivalent (any shell, no venv activation needed):
 
-**Prefer local dev without Docker?** See [Quickstart local](docs/DEVELOPMENT.md).
+```powershell
+# PowerShell
+cd backend
+py -3.11 -m venv ..\.venv
+..\.venv\Scripts\python.exe -m pip install .
+..\.venv\Scripts\conciencia.exe setup --local
+..\.venv\Scripts\conciencia.exe doctor
+..\.venv\Scripts\conciencia.exe demo
+```
+
+```bash
+# Bash
+cd backend
+python3 -m venv ../.venv
+../.venv/bin/python -m pip install .
+../.venv/bin/conciencia setup --local
+../.venv/bin/conciencia doctor
+../.venv/bin/conciencia demo
+```
+
+State lives outside the repository in `~/.conciencia` (`data/conciencia.db`, `config.json`).
+No environment variables are needed for this profile.
+
+### B. Docker quickstart (HTTP, no TLS, SQLite volume)
+
+PowerShell: `pwsh -File scripts\quickstart.ps1` · Bash: `sh scripts/quickstart.sh`
+
+Or manually, after generating a secret:
+
+```bash
+python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(32))" >> .env
+docker compose -f docker-compose.quickstart.yml up -d --build
+```
+
+Then open `http://localhost:8080` (API docs: `http://localhost:8000/docs`).
+
+> The production compose (`docker-compose.yml`) is **self-hosted production**:
+> PostgreSQL, Redis, nginx TLS certificates and strong secrets from `.env`
+> (see `.env.example`). It is not the quickstart path.
+
+### C. Install from PyPI — **pending publication** (not available yet)
+
+`conciencia-platform` is not on PyPI yet. Publication is pending owner approval
+(see `docs/releases/v0.6.1/PYPI_TRUSTED_PUBLISHING_GUIDE.md`). Once published:
+
+```bash
+python -m venv .venv && . .venv/bin/activate     # PowerShell: .venv\Scripts\Activate.ps1
+pip install conciencia-platform                  # core CLI (SQLite local profile)
+pip install "conciencia-platform[web]"           # + FastAPI API, PostgreSQL driver, Alembic
+pip install "conciencia-platform[agents]"        # + LangChain/OpenAI/Anthropic providers, numpy
+pip install "conciencia-platform[all]"           # + web, agents, worker, dev
+conciencia setup --local && conciencia doctor && conciencia demo
+```
+
+**Prefer local dev with hot reload?** See [Quickstart local](docs/DEVELOPMENT.md).
+
+> **SQLite vs PostgreSQL (honest limits):** the local profile uses SQLite for development and
+> simulation only. Concurrency guarantees (row locks, atomic budget reservations, outbox leases and
+> fencing) are verified on PostgreSQL (governance suites G1–G4) and are **not** claimed for SQLite.
+> Production/self-hosted setups must use PostgreSQL.
 
 > 🧪 No API keys? The LLM Harness runs in **simulated mode** and semantic search
 > uses deterministic simulated embeddings — explore the whole control plane

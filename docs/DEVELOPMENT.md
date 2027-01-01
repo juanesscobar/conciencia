@@ -2,6 +2,57 @@
 
 Iterate fast with hot reload. Production uses Docker (see root README).
 
+## 0. CLI-only profile (no web stack, no Postgres, no API keys)
+
+If you only want to try the control plane (missions, approvals, audit,
+simulated runtime):
+
+```powershell
+# PowerShell (Windows)
+cd backend
+py -3.11 -m venv ..\.venv
+..\.venv\Scripts\python.exe -m pip install .
+..\.venv\Scripts\conciencia.exe setup --local
+..\.venv\Scripts\conciencia.exe doctor
+..\.venv\Scripts\conciencia.exe demo
+```
+
+```bash
+# Bash (Linux/macOS)
+cd backend
+python3 -m venv ../.venv
+../.venv/bin/python -m pip install .
+../.venv/bin/conciencia setup --local
+../.venv/bin/conciencia doctor
+../.venv/bin/conciencia demo
+```
+
+- Data lives in `~/.conciencia/data/conciencia.db` (`CONCIENCIA_HOME` overrides it).
+- `setup --local` is idempotent: safe to re-run, never deletes data.
+- No `export`/`$env:` variables are needed for this profile. In PowerShell use
+  `$env:NAME='value'` (not `export`); in Bash use `export NAME=value`.
+
+### Windows / PowerShell and UTF-8 (DX-012)
+
+Source files are UTF-8 (no BOM). Windows PowerShell 5.1 decodes BOM-less files with the
+ANSI code page, which shows `automÃ¡ticamente` / `âœ…` when you `Get-Content` them; the
+files themselves are fine. Use one of:
+
+```powershell
+# PowerShell 7+ (recommended): UTF-8 by default
+pwsh
+
+# Windows PowerShell 5.1: force UTF-8 for the session
+chcp 65001
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+Get-Content -Encoding UTF8 docs\DEVELOPMENT.md
+
+# Never re-save files from a mis-decoded view: it corrupts the UTF-8 bytes
+```
+
+The `conciencia` CLI writes UTF-8 to stdout/stderr on every platform.
+
 ## Requirements
 
 - Python 3.11+

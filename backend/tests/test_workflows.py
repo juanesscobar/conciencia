@@ -66,7 +66,7 @@ def test_workflow_declarativo_completa(client, auth_headers):
     assert "declarativo" in run["step_results"][0]["output"]
 
 
-def test_workflow_approval_gate_approve(client, auth_headers):
+def test_workflow_approval_gate_approve(client, auth_headers, approver_headers):
     wf = _create_wf(client, auth_headers, [
         {"name": "gate", "approval": True},
         {"name": "paso2"},
@@ -78,7 +78,7 @@ def test_workflow_approval_gate_approve(client, auth_headers):
 
     res = client.post(
         f"/api/v1/workflows/runs/{run['id']}/approve",
-        headers=auth_headers,
+        headers=approver_headers,
         json={"approved": True},
     )
     assert res.status_code == 200
@@ -88,7 +88,7 @@ def test_workflow_approval_gate_approve(client, auth_headers):
     assert run["step_results"][1]["status"] == "completed"
 
 
-def test_workflow_approval_gate_reject(client, auth_headers):
+def test_workflow_approval_gate_reject(client, auth_headers, approver_headers):
     wf = _create_wf(client, auth_headers, [
         {"name": "gate", "approval": True},
         {"name": "paso2"},
@@ -97,7 +97,7 @@ def test_workflow_approval_gate_reject(client, auth_headers):
     run = client.post(f"/api/v1/workflows/{wf['id']}/run", headers=auth_headers).json()
     run = client.post(
         f"/api/v1/workflows/runs/{run['id']}/approve",
-        headers=auth_headers,
+        headers=approver_headers,
         json={"approved": False},
     ).json()
     assert run["status"] == "cancelled"
@@ -173,7 +173,7 @@ def test_listar_runs_de_workflow(client, auth_headers):
     assert runs[0]["status"] == "completed"
 
 
-def test_aprobaciones_pendientes(client, auth_headers):
+def test_aprobaciones_pendientes(client, auth_headers, approver_headers):
     wf = _create_wf(client, auth_headers, [{"name": "gate", "approval": True}])
     run = client.post(f"/api/v1/workflows/{wf['id']}/run", headers=auth_headers).json()
 
@@ -187,7 +187,7 @@ def test_aprobaciones_pendientes(client, auth_headers):
 
     client.post(
         f"/api/v1/workflows/runs/{run['id']}/approve",
-        headers=auth_headers,
+        headers=approver_headers,
         json={"approved": True},
     )
     pending = client.get("/api/v1/workflows/runs/pending", headers=auth_headers).json()

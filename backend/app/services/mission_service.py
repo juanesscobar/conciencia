@@ -10,6 +10,8 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
+from sqlalchemy import update as sa_update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.mission import Mission, MissionRun, MISSION_TYPES
@@ -19,9 +21,77 @@ from app.services.workflow_registry import WORKFLOW_REGISTRY, resolve_workflow
 
 log = logging.getLogger("missions")
 
+# G1 (P0-A): explicit allowed mission state transitions for starting a run.
+MISSION_ACTIVE_STATUSES = frozenset({"running", "waiting_approval", "paused"})
+MISSION_STARTABLE_STATUSES = frozenset({"draft", "planned", "ready", "failed", "cancelled"})
+MISSION_RERUNNABLE_STATUSES = frozenset({"completed"})
+
+
+class MissionConflictError(ValueError):
+    """Raised when a concurrent transition already claimed the mission state (single winner)."""
+
 # Tipo de misión → workflow por defecto (steps declarativos, reusados por workflow_engine)
 # Compatibility export for callers predating the central registry.
 DEFAULT_WORKFLOWS = WORKFLOW_REGISTRY
+
+
+def _coerce_uuid(value, field: str):
+    """Return a uuid.UUID or None; raise ValueError on malformed values."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ValueError(f"{field} inválido (UUID esperado): {value}") from exc
+
+
+def _validate_approval_policy(policy) -> dict:
+    """G3/P4: explicit, fail-closed validation of Mission.approval_policy.
+
+    Missing/empty policy -> explicit default (no extra approval required at
+    mission level; workflow gates still apply). Invalid policy -> fail closed.
+    """
+    if policy in (None, {}):
+        return {"require_approval": False, "approvers": []}
+    if not isinstance(policy, dict):
+        raise ValueError(
+            "approval_policy inválida: debe ser un objeto JSON (fail closed)"
+        )
+    require = policy.get("require_approval", False)
+    if not isinstance(require, bool):
+        raise ValueError(
+            "approval_policy inválida: require_approval debe ser booleano (fail closed)"
+        )
+    approvers = policy.get("approvers", [])
+    if approvers is None:
+        approvers = []
+    if not isinstance(approvers, list) or any(
+        not isinstance(a, str) or not a.strip() for a in approvers
+    ):
+        raise ValueError(
+            "approval_policy inválida: approvers debe ser una lista de usernames (fail closed)"
+        )
+    normalized = dict(policy)
+    normalized["require_approval"] = require
+    normalized["approvers"] = [a.strip() for a in approvers]
+    return normalized
+
+
+def _workflow_has_approval_gate(wf: Workflow) -> bool:
+    """True when the workflow definition declares at least one approval gate."""
+    def walk(steps) -> bool:
+        for st in steps or []:
+            if not isinstance(st, dict):
+                continue
+            if st.get("approval"):
+                return True
+            if st.get("steps") and walk(st.get("steps")):
+                return True
+        return False
+
+    return walk(wf.definition or [])
 
 
 def create_mission(
@@ -94,14 +164,24 @@ def create_mission(
     if not resolution.resolvable:
         raise ValueError(f"No hay workflow resoluble para tipo '{type}': {resolution.reason}")
 
+    # FK columns are SQLAlchemy Uuid: coerce string input (API/CLI) to UUID so it
+    # binds on SQLite and PostgreSQL alike (SQLite has no implicit cast).
+    project_uuid = _coerce_uuid(project_id, "project_id")
+    requester_uuid = _coerce_uuid(requester_id, "requester_id")
+    if project_uuid is not None:
+        from app.models.project import Project
+
+        if not db.query(Project).filter(Project.id == project_uuid).first():
+            raise ValueError(f"Proyecto no encontrado: {project_id}")
+
     mission = Mission(
         name=name,
         objective=objective,
         description=description,
         type=type,
         status="draft",
-        project_id=project_id,
-        requester_id=requester_id,
+        project_id=project_uuid,
+        requester_id=requester_uuid,
         agent_ids=agent_ids or team_members or [],
         team_id=team_id,
         harness_id=harness_id,
@@ -137,27 +217,214 @@ def plan_mission(db: Session, mission: Mission) -> Mission:
     return mission
 
 
-def run_mission(db: Session, mission: Mission) -> MissionRun:
-    """Ejecuta la misión: crea MissionRun + corre el workflow (sincrónico)."""
-    if mission.status in ("running", "waiting_approval"):
-        raise ValueError(
-            f"La misión ya tiene una ejecución activa (status={mission.status})"
+def run_mission(
+    db: Session,
+    mission: Mission,
+    *,
+    rerun: bool = False,
+    actor=None,
+    idempotency_key: Optional[str] = None,
+) -> MissionRun:
+    """Ejecuta la misión: crea MissionRun + corre el workflow (sincrónico).
+
+    CP-001.04: budget_service wiring - authorize before execution, commit actual cost
+    after the run, release on failure; denied budget stops before provider spend.
+
+    G1 (P0-A): atomic mission start via compare-and-set UPDATE on the mission row
+    (single winner under concurrency), explicit allowed state transitions,
+    request-level idempotency (`mission_runs.idempotency_key`, unique), explicit
+    authorized rerun semantics (`rerun=True` + approver-role actor). The row lock
+    is held only for the transition commit, never during external execution.
+    """
+    from app.services import approval_service, budget_service
+
+    actor_norm = approval_service.normalize_actor(actor)
+
+    # --- 0) request-level idempotency: an existing run for the same key wins ---
+    if idempotency_key:
+        existing = (
+            db.query(MissionRun)
+            .filter(MissionRun.idempotency_key == idempotency_key)
+            .first()
         )
+        if existing is not None:
+            if str(existing.mission_id) != str(mission.id):
+                raise ValueError(
+                    f"Idempotency-Key ya utilizado para otra misión ({existing.mission_id})"
+                )
+            return existing
+
     if not mission.workflow_id:
         plan_mission(db, mission)
+
+    db.refresh(mission)
+    current_status = mission.status
+
+    if rerun:
+        approval_service.require_rerun_authority(actor_norm)
+        if current_status not in MISSION_RERUNNABLE_STATUSES:
+            raise ValueError(
+                f"Solo se puede re-ejecutar una misión completada (status={current_status})"
+            )
+        allowed = tuple(MISSION_RERUNNABLE_STATUSES)
+        transition_reason = "mission_rerun"
+    else:
+        if current_status in MISSION_ACTIVE_STATUSES:
+            raise ValueError(
+                f"La misión ya tiene una ejecución activa (status={current_status})"
+            )
+        if current_status in MISSION_RERUNNABLE_STATUSES:
+            raise ValueError(
+                "La misión ya está completada; se requiere un rerun explícito autorizado"
+            )
+        if current_status not in MISSION_STARTABLE_STATUSES:
+            raise ValueError(
+                f"Estado de misión no permite iniciar una ejecución: {current_status}"
+            )
+        allowed = tuple(MISSION_STARTABLE_STATUSES)
+        transition_reason = "mission_start"
 
     wf = db.query(Workflow).filter(Workflow.id == mission.workflow_id).first()
     if not wf:
         raise ValueError(f"Workflow no encontrado: {mission.workflow_id}")
 
-    run = MissionRun(mission_id=mission.id, status="running")
-    db.add(run)
-    db.commit()
-    db.refresh(run)
+    # G3 (P4): Mission.approval_policy enforcement. Explicit, fail-closed.
+    approval_policy = _validate_approval_policy(mission.approval_policy)
+    if (approval_policy.get("require_approval") or approval_policy.get("approvers")):
+        if not _workflow_has_approval_gate(wf):
+            raise ValueError(
+                "approval_policy exige aprobación humana pero el workflow de la misión "
+                "no declara ningún approval gate; se rechaza (fail closed)"
+            )
 
-    mission.status = "running"
-    mission.started_at = datetime.utcnow()
-    db.commit()
+    budget_dict = mission.budget or {}
+    estimate_usd = 0.0
+    for key in ("estimate_usd", "estimated_usd", "estimated_cost_usd"):
+        raw_value = budget_dict.get(key)
+        if raw_value not in (None, ""):
+            try:
+                estimate_usd = max(0.0, float(raw_value))
+            except (TypeError, ValueError):
+                estimate_usd = 0.0
+            break
+
+    # --- 1) atomic compare-and-set transition + MissionRun creation -----------
+    now = datetime.utcnow()
+    res = db.execute(
+        sa_update(Mission)
+        .where(Mission.id == mission.id, Mission.status.in_(allowed))
+        .values(status="running", started_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if res.rowcount != 1:
+        db.rollback()
+        if idempotency_key:
+            existing = (
+                db.query(MissionRun)
+                .filter(MissionRun.idempotency_key == idempotency_key)
+                .first()
+            )
+            if existing is not None and str(existing.mission_id) == str(mission.id):
+                return existing
+        raise MissionConflictError(
+            "La misión cambió de estado durante el inicio; no se creó una ejecución duplicada"
+        )
+
+    run = MissionRun(
+        mission_id=mission.id,
+        status="running",
+        idempotency_key=idempotency_key,
+    )
+    db.add(run)
+    # correlation_id column is VARCHAR(50): keep it short (truncate explicit keys).
+    correlation = (str(idempotency_key)[:50] if idempotency_key else f"mrun:{run.id}")
+    try:
+        from app.models.audit import audit
+
+        audit(
+            db,
+            event_type="mission_state_changed",
+            actor=(actor_norm or {}).get("username") or "system",
+            actor_type="user" if actor_norm else "system",
+            metadata={
+                "mission_id": str(mission.id),
+                "previous_state": current_status,
+                "resulting_state": "running",
+                "reason": transition_reason,
+                "rerun": bool(rerun),
+                "idempotency_key": idempotency_key,
+            },
+            correlation_id=correlation,
+            commit=False,
+        )
+    except Exception:  # noqa: BLE001
+        log.warning("mission start audit failed", exc_info=True)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if idempotency_key:
+            existing = (
+                db.query(MissionRun)
+                .filter(MissionRun.idempotency_key == idempotency_key)
+                .first()
+            )
+            if existing is not None and str(existing.mission_id) == str(mission.id):
+                return existing
+        raise
+    db.refresh(run)
+    db.refresh(mission)
+
+    reservation_id = None
+    try:
+        reservation = budget_service.authorize(
+            db,
+            mission.id,
+            estimate_usd,
+            idempotency_key=f"mission-run:{mission.id}:{run.id}",
+            note=f"authorize run {run.id}",
+            actor_id=(actor_norm or {}).get("id"),
+            meta={"mission_id": str(mission.id), "mission_run_id": str(run.id)},
+        )
+        reservation_id = reservation["id"]
+    except budget_service.BudgetDenied as e:
+        run.status = "failed"
+        run.error = f"budget_denied: {e}"
+        previous_status = mission.status
+        mission.status = "waiting_approval"
+        try:
+            from app.models.audit import audit
+
+            audit(
+                db,
+                event_type="mission_state_changed",
+                actor=(actor_norm or {}).get("username") or "system",
+                actor_type="user" if actor_norm else "system",
+                metadata={
+                    "mission_id": str(mission.id),
+                    "previous_state": previous_status,
+                    "resulting_state": "waiting_approval",
+                    "reason": "budget_denied",
+                    "idempotency_key": idempotency_key,
+                },
+                correlation_id=correlation,
+                commit=False,
+            )
+        except Exception:  # noqa: BLE001
+            log.warning("mission budget-denied audit failed", exc_info=True)
+        db.commit()
+        db.refresh(run)
+        db.refresh(mission)
+        return run
+    except budget_service.BudgetError as e:
+        run.status = "failed"
+        run.error = f"budget_error: {e}"
+        mission.status = "failed"
+        db.commit()
+        db.refresh(run)
+        db.refresh(mission)
+        return run
 
     try:
         mission_ctx = _mission_context(db, mission)
@@ -165,19 +432,20 @@ def run_mission(db: Session, mission: Mission) -> MissionRun:
             db, wf.id, team_id=mission.team_id,
             harness_id=mission.harness_id, mission_ctx=mission_ctx,
             agent_pool=[str(a) for a in (mission.agent_ids or [])] or None,
+            actor=actor_norm, authorization_actor=actor_norm,
+            budget_reservation_id=reservation_id,
+            mission_id=mission.id, mission_run_id=run.id,
+            approval_policy=approval_policy,
         )
         _sync_mission_run(db, mission, run, wf_run, mission_ctx)
 
-        # Fase I: extraer Signals (marcadores SIGNAL:/EVIDENCE:) al completar
         if run.status == "completed":
             try:
                 from app.services import signal_service
 
                 signal_service.extract_from_mission(db, mission, mission_run=run)
-            except Exception:  # noqa: BLE001 — la extracción nunca rompe el run
+            except Exception:  # noqa: BLE001
                 log.warning("signal extraction failed", exc_info=True)
-        # Fase K: promover evidencia WebMCP (steps webmcp) a Signal+Evidence
-        # (también mientras espera aprobación — la evidencia ya está en step_results)
         if run.status in ("completed", "waiting_approval"):
             try:
                 from app.services.webmcp import promote_step_evidence
@@ -185,20 +453,82 @@ def run_mission(db: Session, mission: Mission) -> MissionRun:
                 promote_step_evidence(db, mission, wf_run)
             except Exception:  # noqa: BLE001
                 log.warning("webmcp evidence promotion failed", exc_info=True)
-    except Exception as e:  # noqa: BLE001 — registro y estado failed
+
+        if reservation_id:
+            actual = 0.0
+            cost = run.cost_usd or {}
+            if isinstance(cost, dict):
+                try:
+                    actual = max(0.0, float(cost.get("total", 0.0) or 0.0))
+                except (TypeError, ValueError):
+                    actual = 0.0
+            if run.status == "failed":
+                if budget_service.is_ambiguous_error(run.error or ""):
+                    # G3/P5: unknown dispatch outcome preserves uncertainty.
+                    budget_service.mark_uncertain(
+                        db, reservation_id, reason=(run.error or "")[:200],
+                    )
+                else:
+                    budget_service.release(db, reservation_id, note="mission run failed")
+            elif run.status == "waiting_approval":
+                # G2: keep the reservation held while paused at an approval gate;
+                # it is settled/released when the approval path completes the run.
+                pass
+            else:
+                budget_service.commit(
+                    db, reservation_id, actual, note=f"run {run.id} status={run.status}",
+                    attribution={"mission_id": str(mission.id), "mission_run_id": str(run.id)},
+                )
+    except Exception as e:  # noqa: BLE001
         log.exception("Mission run failed")
         run.status = "failed"
         run.error = str(e)
         mission.status = "failed"
         db.commit()
+        if reservation_id:
+            try:
+                if budget_service.is_ambiguous_error(e):
+                    budget_service.mark_uncertain(db, reservation_id, reason=str(e)[:200])
+                else:
+                    budget_service.release(db, reservation_id, note=f"run exception: {e}")
+            except Exception:  # noqa: BLE001
+                log.warning("budget release failed", exc_info=True)
+    except KeyboardInterrupt:
+        log.warning("Mission run interrupted")
+        run.status = "failed"
+        run.error = "interrupted"
+        mission.status = "failed"
+        db.commit()
+        if reservation_id:
+            try:
+                budget_service.release(db, reservation_id, note="run interrupted")
+            except Exception:  # noqa: BLE001
+                log.warning("budget release failed", exc_info=True)
+        raise
 
     db.refresh(run)
     db.refresh(mission)
     return run
 
 
-def approve_mission_step(db: Session, mission_id: str, step_index: int, approved: bool = True) -> MissionRun:
-    """Aprueba/rechaza el step waiting_approval actual del workflow de la misión."""
+def approve_mission_step(
+    db: Session,
+    mission_id: str,
+    step_index: int,
+    approved: bool = True,
+    *,
+    actor=None,
+    idempotency_key: Optional[str] = None,
+) -> MissionRun:
+    """Aprueba/rechaza el step waiting_approval actual del workflow de la misión.
+
+    G1 (P0-B): requires an authenticated approver actor (centralized RBAC in
+    approval_service); atomic consumption lives in workflow_engine.approve_step.
+    """
+    from app.services import approval_service
+
+    actor_norm = approval_service.require_approver(actor, action="approve" if approved else "reject")
+
     mission = db.query(Mission).filter(Mission.id == uuid.UUID(str(mission_id))).first()
     if not mission:
         raise ValueError("Mission no encontrada")
@@ -220,23 +550,61 @@ def approve_mission_step(db: Session, mission_id: str, step_index: int, approved
     if not wf_run:
         raise ValueError("WorkflowRun no encontrado")
 
+    correlation = (str(idempotency_key)[:50] if idempotency_key else f"appr:{wf_run.id}:{step_index}")[:50]
     workflow_engine.approve_step(
         db, wf_run, step_index, approved,
         team_id=mission.team_id,
         harness_id=mission.harness_id,
         mission_ctx=_mission_context(db, mission),
         agent_pool=[str(a) for a in (mission.agent_ids or [])] or None,
+        actor=actor_norm,
+        idempotency_key=idempotency_key,
+        mission_id=mission.id,
+        mission_run_id=run.id,
+        approval_policy=_validate_approval_policy(mission.approval_policy),
     )
     # approve_step ya re-ejecuta el workflow internamente si approved
     db.refresh(wf_run)
     mission_ctx = _mission_context(db, mission)
-    _sync_mission_run(db, mission, run, wf_run, mission_ctx)
+    _sync_mission_run(
+        db, mission, run, wf_run, mission_ctx,
+        actor=actor_norm, audit_transitions=True, correlation_id=correlation,
+    )
     if run.status == "completed":
         from app.services import signal_service
         from app.services.webmcp import promote_step_evidence
 
         signal_service.extract_from_mission(db, mission, mission_run=run)
         promote_step_evidence(db, mission, wf_run)
+
+    # G2: settle/release the budget reservation held while the mission waited for approval.
+    try:
+        from app.models.budget import BudgetReservation
+
+        key = f"mission-run:{mission.id}:{run.id}"
+        r = db.query(BudgetReservation).filter(BudgetReservation.idempotency_key == key).first()
+        if r is not None:
+            from app.services import budget_service
+
+            if r.status in ("reserved", "uncertain"):
+                if run.status == "waiting_approval":
+                    pass
+                elif run.status == "cancelled":
+                    budget_service.release(db, str(r.id), note="approval rejected")
+                elif run.status == "failed":
+                    if budget_service.is_ambiguous_error(run.error or ""):
+                        budget_service.mark_uncertain(db, str(r.id), reason=(run.error or "")[:200])
+                    else:
+                        budget_service.release(db, str(r.id), note="mission run failed after approval")
+                else:
+                    actual = float((run.cost_usd or {}).get("total", 0.0) or 0.0)
+                    budget_service.settle(
+                        db, str(r.id), actual,
+                        attribution={"mission_id": str(mission.id), "mission_run_id": str(run.id)},
+                    )
+    except Exception:  # noqa: BLE001
+        log.warning("budget settlement after approval failed", exc_info=True)
+
     db.refresh(run)
     return run
 
@@ -279,9 +647,19 @@ def _step_tokens(step: dict) -> list:
     return out
 
 
-def _sync_mission_run(db: Session, mission: Mission, run: MissionRun,
-                      wf_run: WorkflowRun, mission_ctx: dict) -> None:
+def _sync_mission_run(
+    db: Session,
+    mission: Mission,
+    run: MissionRun,
+    wf_run: WorkflowRun,
+    mission_ctx: dict,
+    *,
+    actor=None,
+    audit_transitions: bool = False,
+    correlation_id: Optional[str] = None,
+) -> None:
     """Sincroniza estado y agregados desde el WorkflowRun canónico."""
+    previous_status = mission.status
     run.workflow_run_id = wf_run.id
     run.status = "waiting_approval" if wf_run.status == "paused" else wf_run.status
     run.logs = [
@@ -320,6 +698,31 @@ def _sync_mission_run(db: Session, mission: Mission, run: MissionRun,
         run.completed_at = completed_at
     else:
         mission.status = "running"
+
+    # G1 (P0-C): mission state transition audit in the same transaction as the change.
+    if audit_transitions and mission.status != previous_status:
+        try:
+            from app.models.audit import audit
+
+            actor_norm = actor or {}
+            audit(
+                db,
+                event_type="mission_state_changed",
+                actor=actor_norm.get("username") or "system",
+                actor_type="user" if actor_norm else "system",
+                metadata={
+                    "mission_id": str(mission.id),
+                    "previous_state": previous_status,
+                    "resulting_state": mission.status,
+                    "reason": "approval_decision",
+                    "workflow_run_id": wf_run.id if wf_run else None,
+                    "correlation_id": correlation_id,
+                },
+                correlation_id=correlation_id,
+                commit=False,
+            )
+        except Exception:  # noqa: BLE001
+            log.warning("mission transition audit failed", exc_info=True)
     db.commit()
 
 

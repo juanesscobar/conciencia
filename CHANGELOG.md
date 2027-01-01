@@ -13,6 +13,19 @@
 - resultado / estado
 ```
 
+## [0.6.1] — 2027-01-01 — Developer Experience, Distribution & Cross-Platform Reliability
+
+### DX-001..DX-012 — local CLI profile, unified bootstrap, distribution
+- `app/paths.py`: cross-platform config/path resolution (Windows/Linux/macOS), `$CONCIENCIA_HOME`, relative SQLite paths resolved against the CWD (fixes `backend/backend/...`).
+- `app/db_bootstrap.py`: unified idempotent bootstrap shared by CLI, API lifespan and Docker quickstart; never drops data, never stamps Alembic on SQLite.
+- CLI: `conciencia setup --local`, `conciencia demo` (simulated first mission, $0, no external calls); `doctor`/`health`/`status` report READY / DEGRADED / NOT_INITIALIZED / BLOCKED with actionable next steps and no tracebacks on empty databases.
+- Simulated LLM provider (`LLM_PROVIDER=simulated`): keyless, offline, deterministic, `cost_usd=0`; governance (approval gate, budget reservation, audit) unchanged.
+- Packaging: `pyproject.toml` 0.6.1 ships the `app` package (`packages.find include=["app*"]`), core deps slimmed, extras `web/agents/worker/dev/all`.
+- Docker: repaired interpolation of POSTGRES/REDIS passwords in `docker-compose.yml`; added `docker-compose.quickstart.yml` (HTTP, no TLS, required random `SECRET_KEY`) + `scripts/quickstart.{ps1,sh}`.
+- Installers: `scripts/install.ps1`, `scripts/install.sh` (auditable, idempotent, no global PATH changes).
+- CI: new `cli-clean-install` job (Windows/Ubuntu/macOS, Python 3.11, wheel-only clean venv smoke test + negative cases).
+- Tests: `backend/tests/test_dx_v061.py` (24 tests). Evidence: `docs/releases/v0.6.1/`.
+
 ## [Unreleased] — Mission Orchestration (master prompt: Fase A + B + C) 🎯
 
 ### Final production-readiness hardening (2026-09-03)

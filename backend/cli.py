@@ -96,6 +96,20 @@ app.add_typer(runtime_app, name="runtime")
 
 console = Console()
 
+CLI_VERSION = "0.6.1"
+_LANG_OVERRIDE: Optional[str] = None
+
+
+def _lang() -> str:
+    """CLI language: --lang > CONCIENCIA_LANG > legacy default (es)."""
+    value = _LANG_OVERRIDE or os.getenv("CONCIENCIA_LANG") or "es"
+    return str(value).strip().lower()
+
+
+def _t(en: str, es: str) -> str:
+    """Pick English or Spanish text for the active CLI language."""
+    return es if _lang().startswith("es") else en
+
 CONFIG_KEY_MAP = {
     "search.country": "SEARCH_DEFAULT_COUNTRY",
     "search.region": "SEARCH_DEFAULT_REGION",
@@ -209,71 +223,80 @@ def _run_ref(run: MissionRun) -> str:
 
 
 def _pending_approval_steps(db, mission: Mission) -> list[dict]:
-    """Read pending approval gates from canonical MissionRun/WorkflowRun state."""
-    from app.models.workflow import WorkflowRun
+    """Pending approval gates for a mission (canonical approval_service source)."""
+    from app.services import approval_service
 
-    run = (
-        db.query(MissionRun)
-        .filter(MissionRun.mission_id == mission.id)
-        .order_by(MissionRun.started_at.desc())
-        .first()
-    )
-    if not run or not run.workflow_run_id:
-        return []
-    workflow_run = db.query(WorkflowRun).filter(WorkflowRun.id == run.workflow_run_id).first()
-    if not workflow_run:
-        return []
-    pending = []
-    for step in workflow_run.step_results or []:
-        if step.get("status") != "waiting_approval":
+    rows: list[dict] = []
+    for gate in approval_service.pending_gates(db, limit=200):
+        if gate.get("mission_id") != str(mission.id):
             continue
-        pending.append(
-            {
-                "mission_id": str(mission.id),
-                "mission_ref": _mission_ref(mission),
-                "mission_name": mission.name,
-                "run_id": str(run.id),
-                "run_ref": _run_ref(run),
-                "workflow_run_id": workflow_run.id,
-                "step_index": step.get("step_index"),
-                "step_name": step.get("step_name") or f"step_{step.get('step_index')}",
-                "approval_token": step.get("approval_token"),
-            }
-        )
-    return pending
+        rows.append({
+            "mission_id": str(mission.id),
+            "mission_ref": _mission_ref(mission),
+            "mission_name": mission.name,
+            "workflow_name": gate.get("workflow_name"),
+            "workflow_run_id": gate["workflow_run_id"],
+            "workflow_run_ref": gate.get("workflow_run_ref"),
+            "run_id": gate.get("mission_run_id"),
+            "run_ref": gate.get("mission_run_ref"),
+            "step_index": gate["step_index"],
+            "step_name": gate["step_name"],
+        })
+    return rows
 
 
 def _all_pending_approvals(db) -> list[dict]:
-    rows = []
-    for mission in mission_service.list_missions(db, status="waiting_approval", limit=100):
-        rows.extend(_pending_approval_steps(db, mission))
+    """Every pending gate, from the same canonical service used by the web queues."""
+    from app.services import approval_service
+
+    rows: list[dict] = []
+    for gate in approval_service.pending_gates(db, limit=200):
+        rows.append({
+            "mission_id": gate.get("mission_id"),
+            "mission_ref": gate.get("mission_ref"),
+            "mission_name": gate.get("mission_name") or gate.get("workflow_name") or "Workflow",
+            "workflow_name": gate.get("workflow_name"),
+            "workflow_run_id": gate["workflow_run_id"],
+            "workflow_run_ref": gate.get("workflow_run_ref"),
+            "run_id": gate.get("mission_run_id"),
+            "run_ref": gate.get("mission_run_ref") or ("W-" + str(gate.get("workflow_run_ref") or gate["workflow_run_id"][:8])),
+            "step_index": gate["step_index"],
+            "step_name": gate["step_name"],
+        })
     return rows
+
+
+def _gate_ref(row: dict) -> str:
+    """Reference usable in the next `conciencia approve` command."""
+    if row.get("mission_ref"):
+        return row["mission_ref"]
+    return "W-" + str(row.get("workflow_run_ref") or str(row.get("workflow_run_id", ""))[:8])
 
 
 def _render_approval_rows(rows: list[dict]) -> None:
     if not rows:
-        console.print("Sin aprobaciones pendientes.", style="green")
+        console.print(_t("No pending approvals.", "Sin aprobaciones pendientes."), style="green")
         return
-    table = Table(title=f"Aprobaciones pendientes ({len(rows)})")
+    table = Table(title=_t(f"Pending approvals ({len(rows)})", f"Aprobaciones pendientes ({len(rows)})"))
     for col in ("Mission", "Nombre", "Step", "Approval", "Run"):
         table.add_column(col, style="cyan" if col in {"Mission", "Step"} else None)
     for row in rows:
         table.add_row(
-            row["mission_ref"],
-            row["mission_name"][:48],
+            _gate_ref(row),
+            str(row.get("mission_name") or "")[:48],
             str(row["step_index"]),
             row["step_name"],
-            row["run_ref"],
+            str(row.get("run_ref") or row.get("workflow_run_ref") or ""),
         )
     console.print(table)
     console.print("")
     console.print("Next:")
-    if len(rows) == 1:
-        console.print(f"  conciencia approve {rows[0]['mission_ref']}")
+    first = rows[0]
+    if len(rows) == 1 and first.get("mission_ref"):
+        console.print(f"  conciencia approve {_gate_ref(first)}")
     else:
-        first = rows[0]
-        console.print(f"  conciencia approve {first['mission_ref']} {first['step_index']}")
-    console.print("  conciencia reject <mission> <step>")
+        console.print(f"  conciencia approve {_gate_ref(first)} {first['step_index']}")
+    console.print("  conciencia reject <mission|gate> <step>")
 
 
 def _resolve_project(db, raw: Optional[str], cwd: Optional[str] = None):
@@ -335,13 +358,16 @@ def _mask_secret(key: str, value: str) -> str:
 
 
 def _cli_database_url(url: str) -> str:
-    """Resolve a relative SQLite URL against the CLI installation directory."""
-    if not url.startswith("sqlite:///"):
-        return url
-    database_path = url[len("sqlite:///"):]
-    if database_path in {":memory:", ""} or os.path.isabs(database_path):
-        return url
-    return f"sqlite:///{(Path(_BACKEND_DIR) / database_path).resolve().as_posix()}"
+    """Normalize a database URL. Relative SQLite paths resolve against the CWD.
+
+    DX-004: relative SQLite URLs are resolved against the working directory (or
+    CONCIENCIA_WORKSPACE), never against the package installation directory, so
+    `sqlite:///./backend/missioncontrol.db` no longer becomes
+    `backend/backend/missioncontrol.db`.
+    """
+    from app.paths import normalize_database_url
+
+    return normalize_database_url(url)
 
 
 def _make_session():
@@ -480,8 +506,18 @@ def _agent_health(db, agent) -> dict:
 
 
 @app.callback()
-def root_dashboard(ctx: typer.Context) -> None:
+def root_dashboard(
+    ctx: typer.Context,
+    version: bool = typer.Option(False, "--version", help="Show the CLI version and exit.", is_eager=True),
+    lang: Optional[str] = typer.Option(None, "--lang", help="Output language for core commands: en | es (or CONCIENCIA_LANG)."),
+) -> None:
     """Show an operational summary when conciencia is invoked without a command."""
+    global _LANG_OVERRIDE
+    if lang:
+        _LANG_OVERRIDE = lang
+    if version:
+        console.print(f"conciencia {CLI_VERSION}")
+        raise typer.Exit()
     if ctx.invoked_subcommand is not None:
         return
     db = _make_session()
@@ -535,6 +571,8 @@ def _home_section(title: str, lines: list[str]) -> None:
 
 def _workforce_line(row: dict) -> str:
     state = "ready" if row["ready"] else ("detected · disabled" if row["detected"] and not row["enabled"] else row["state"])
+    if row.get("ready") and row.get("adapter_available") is False:
+        state = "ready · preflight only (no adapter)"
     provider = f"{row['provider']} · " if row.get("provider") else ""
     return f"{row['label']:<12} {provider}{state}"
 
@@ -642,10 +680,37 @@ def connection_doctor(name: str = typer.Argument(...), json_out: bool = typer.Op
 
 
 @app.command("health")
-def health():
-    """Estado del sistema: DB, conteos, embeddings."""
+def health(json_out: bool = typer.Option(False, "--json")):
+    """Estado del sistema: DB, esquema, conteos, embeddings.
+
+    Never queries tables that do not exist: an uninitialized database reports
+    NOT_INITIALIZED with the next step instead of a traceback (DX-007).
+    """
+    from app.db_bootstrap import schema_status, STATE_READY
+
     db = _make_session()
     try:
+        schema = schema_status(db)
+        if schema["state"] != STATE_READY:
+            if json_out:
+                _json({
+                    "state": schema["state"],
+                    "connected": schema["connected"],
+                    "reason": schema["reason"],
+                    "next_step": schema.get("action"),
+                })
+                return
+            table = Table(title="Conciencia health")
+            table.add_column("Componente", style="cyan")
+            table.add_column("Estado")
+            table.add_row("Base de datos", "conectada" if schema["connected"] else "sin conexion")
+            table.add_row("Esquema", schema["state"])
+            console.print(table)
+            console.print(f"\n[yellow]{schema['reason']}[/yellow]")
+            if schema.get("action"):
+                console.print(f"Siguiente paso: [bold]{schema['action']}[/bold]")
+            return
+
         from app.modules.leadhunter.embeddings import embeddings_enabled, embedding_model, get_backend
         from app.services.workspace_semantic import workspace_semantic_status
         leads = db.query(Lead).count()
@@ -655,6 +720,18 @@ def health():
             agents = db.query(Agent).count()
         except Exception:
             pass
+        semantic = workspace_semantic_status(db)
+        if json_out:
+            _json({
+                "state": "READY",
+                "database": "ok",
+                "leads": leads,
+                "agents": agents,
+                "embeddings": "enabled" if embeddings_enabled() else "disabled",
+                "embedding_model": embedding_model(),
+                "workspace_semantic": semantic,
+            })
+            return
         table = Table(title="Conciencia health")
         table.add_column("Componente", style="cyan")
         table.add_column("Estado", style="green")
@@ -662,7 +739,6 @@ def health():
         table.add_row("Leads", str(leads))
         table.add_row("Agentes", str(agents))
         table.add_row("Embeddings", f"{'enabled' if embeddings_enabled() else 'disabled'} · {embedding_model()}")
-        semantic = workspace_semantic_status(db)
         table.add_row("Workspace semantic", f"{semantic['state']} · {semantic['backend']} · {semantic['indexed']}")
         console.print(table)
     finally:
@@ -1892,8 +1968,13 @@ def mission_plan(
 def mission_run(
     mission_id: str = typer.Argument(..., help="ID de la misión (UUID o corto M-6998bc52)"),
     json_out: bool = typer.Option(False, "--json"),
+    rerun: bool = typer.Option(False, "--rerun", help="Rerun explícito autorizado de una misión completada"),
+    actor: Optional[str] = typer.Option(None, "--actor", help="Usuario aprobador (requerido para --rerun); o env CONCIENCIA_ACTOR"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key para idempotencia por request"),
 ):
     """Ejecuta la misión (crea MissionRun + corre el workflow)."""
+    from app.services import approval_service
+
     db = _make_session()
     try:
         mid = _resolve_uuid(db, mission_id, "mission")
@@ -1901,7 +1982,24 @@ def mission_run(
         if not m:
             console.print(f"Misión no encontrada: {mission_id}. Probá: conciencia mission list", style="red")
             raise typer.Exit(1)
-        run = mission_service.run_mission(db, m)
+        actor_name = actor or os.getenv("CONCIENCIA_ACTOR")
+        actor_obj = None
+        if actor_name:
+            try:
+                actor_obj = approval_service.actor_from_username(db, actor_name)
+            except approval_service.AuthorizationError as e:
+                console.print(f"Error: {e}", style="red")
+                raise typer.Exit(1)
+        elif rerun:
+            console.print("Error: --actor (o CONCIENCIA_ACTOR) es requerido para --rerun", style="red")
+            raise typer.Exit(1)
+        try:
+            run = mission_service.run_mission(
+                db, m, rerun=rerun, actor=actor_obj, idempotency_key=idempotency_key
+            )
+        except (ValueError, approval_service.AuthorizationError) as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
         if json_out:
             _json(run.to_dict())
             return
@@ -2352,50 +2450,96 @@ def approvals_list(json_out: bool = typer.Option(False, "--json")):
 
 @app.command("approve")
 def approve(
-    mission_id: str = typer.Argument(..., help="ID de la mision (UUID o corto M-6998bc52)"),
-    step_index: Optional[int] = typer.Argument(None, help="Indice del step a aprobar; opcional si hay uno solo pendiente"),
-    reject: bool = typer.Option(False, "--reject", help="Rechazar en vez de aprobar"),
+    mission_id: str = typer.Argument(..., help="Mission ref (M-xxxxxxxx / UUID) or workflow-run ref (W-xxxxxxxx)"),
+    step_index: Optional[int] = typer.Argument(None, help="Step index; optional when only one gate is pending"),
+    reject: bool = typer.Option(False, "--reject", help="Reject instead of approve"),
+    actor: Optional[str] = typer.Option(None, "--actor", help="Username del aprobador (rol admin/owner/ceo); o env CONCIENCIA_ACTOR"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key para requests duplicados"),
 ):
-    """Aprueba o rechaza el step de aprobacion de una mision."""
+    """Approve or reject a pending human-approval gate (mission or workflow run)."""
+    from app.services import approval_service
+
     db = _make_session()
     try:
-        mid = _resolve_uuid(db, mission_id, "mission")
-        mission = db.query(Mission).filter(Mission.id == uuid.UUID(mid)).first()
-        if not mission:
-            console.print(f"Mision no encontrada: {mission_id}. Proba: conciencia mission", style="red")
+        raw = str(mission_id).strip()
+        mission = None
+        if not raw.upper().startswith("W-"):
+            try:
+                mid = _resolve_uuid(db, raw, "mission")
+            except typer.Exit:
+                mid = None
+            if mid:
+                mission = db.query(Mission).filter(Mission.id == uuid.UUID(mid)).first()
+
+        if mission is not None:
+            pending = _pending_approval_steps(db, mission)
+            if not pending:
+                console.print(_t("This mission has no pending approvals. Run: conciencia approvals",
+                                 "Esta mision no tiene approvals pendientes."), style="yellow")
+                raise typer.Exit(1)
+            if step_index is None:
+                if len(pending) == 1:
+                    step_index = int(pending[0]["step_index"])
+                    console.print("Mission")
+                    console.print(mission.name)
+                    console.print("")
+                    console.print("Approval")
+                    console.print(f"Step {step_index} - {pending[0]['step_name']}")
+                    if reject:
+                        console.print("Rejecting explicit --reject request.")
+                    elif sys.stdin.isatty() and not typer.confirm("Approve?", default=True):
+                        console.print("Cancelado.", style="yellow")
+                        raise typer.Exit(0)
+                else:
+                    console.print(f"Esta mision tiene {len(pending)} approvals pendientes:", style="yellow")
+                    _render_approval_rows(pending)
+                    console.print(f"Run: conciencia approve {_mission_ref(mission)} {pending[0]['step_index']}")
+                    raise typer.Exit(1)
+            gate = next((p for p in pending if int(p["step_index"]) == int(step_index)), pending[0])
+            wf_run_id = gate["workflow_run_id"]
+            gate_label = _gate_ref(gate)
+        else:
+            ref = raw[2:] if raw.upper().startswith("W-") else raw
+            gates = approval_service.pending_gates(db, limit=200)
+            matches = [g for g in gates
+                       if g["workflow_run_id"] == ref or g["workflow_run_id"].startswith(ref)]
+            if not matches:
+                console.print(_t(f"No pending gate matches '{mission_id}'. Run: conciencia approvals",
+                                 f"No hay un gate pendiente que coincida con '{mission_id}'. Proba: conciencia approvals"),
+                              style="red")
+                raise typer.Exit(1)
+            gate = matches[0]
+            wf_run_id = gate["workflow_run_id"]
+            gate_label = "W-" + str(gate.get("workflow_run_ref") or wf_run_id[:8])
+            if step_index is None:
+                if len(matches) == 1:
+                    step_index = int(gate["step_index"])
+                else:
+                    console.print(f"Hay {len(matches)} gates para ese ref; pasá el step index.", style="yellow")
+                    _render_approval_rows(matches)
+                    raise typer.Exit(1)
+
+        actor_name = actor or os.getenv("CONCIENCIA_ACTOR")
+        if not actor_name:
+            console.print("Error: --actor (o CONCIENCIA_ACTOR) es requerido para aprobar/rechazar (identidad del aprobador)", style="red")
             raise typer.Exit(1)
-        pending = _pending_approval_steps(db, mission)
-        if step_index is None:
-            if len(pending) == 1:
-                step_index = int(pending[0]["step_index"])
-                console.print("Mission")
-                console.print(mission.name)
-                console.print("")
-                console.print("Approval")
-                console.print(f"Step {step_index} - {pending[0]['step_name']}")
-                if reject:
-                    console.print("Rejecting explicit --reject request.")
-                elif sys.stdin.isatty() and not typer.confirm("Approve?", default=True):
-                    console.print("Cancelado.", style="yellow")
-                    raise typer.Exit(0)
-            elif pending:
-                console.print(f"Esta mision tiene {len(pending)} approvals pendientes:", style="yellow")
-                _render_approval_rows(pending)
-                console.print(f"Run: conciencia approve {_mission_ref(mission)} {pending[0]['step_index']}")
-                raise typer.Exit(1)
-            else:
-                console.print("Esta mision no tiene approvals pendientes.", style="yellow")
-                console.print("Run: conciencia approvals")
-                raise typer.Exit(1)
-        run = mission_service.approve_mission_step(db, mid, step_index, approved=not reject)
-        action = "Rechazado" if reject else "Aprobado"
-        console.print(f"{action} step {step_index} de mision {_short_id('mission', mid)}")
-        console.print(f"   Run status: {run.status}")
-        if run.status == "waiting_approval":
-            console.print("   Siguiente step esperando aprobacion")
-        elif run.status == "completed":
-            console.print("   Mision completada")
-    except ValueError as e:
+        try:
+            actor_obj = approval_service.actor_from_username(db, actor_name)
+        except approval_service.AuthorizationError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        wf_run = approval_service.approve_gate(
+            db, wf_run_id, int(step_index), approved=not reject,
+            actor=actor_obj, idempotency_key=idempotency_key,
+        )
+        action = _t("Rejected", "Rechazado") if reject else _t("Approved", "Aprobado")
+        console.print(f"{action} step {step_index} de gate {gate_label}")
+        console.print(f"   Run status: {wf_run.status}")
+        if wf_run.status == "waiting_approval":
+            console.print(_t("   Next step is waiting for approval", "   Siguiente step esperando aprobacion"))
+        elif wf_run.status == "completed":
+            console.print(_t("   Mission completed", "   Mision completada"))
+    except (ValueError, approval_service.AuthorizationError) as e:
         console.print(f"Error: {e}", style="red")
         raise typer.Exit(1)
     finally:
@@ -2404,21 +2548,13 @@ def approve(
 
 @app.command("reject")
 def reject(
-    mission_id: str = typer.Argument(..., help="ID de la misión (UUID o corto M-6998bc52)"),
-    step_index: int = typer.Argument(..., help="Índice del step a rechazar"),
+    mission_id: str = typer.Argument(..., help="Mission ref (M-xxxxxxxx / UUID) or workflow-run ref (W-xxxxxxxx)"),
+    step_index: int = typer.Argument(..., help="Step index to reject"),
+    actor: Optional[str] = typer.Option(None, "--actor", help="Username del aprobador (rol admin/owner/ceo); o env CONCIENCIA_ACTOR"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key para requests duplicados"),
 ):
-    """Rechaza el step de aprobación de una misión (alias de approve --reject)."""
-    db = _make_session()
-    try:
-        mid = _resolve_uuid(db, mission_id, "mission")
-        run = mission_service.approve_mission_step(db, mid, step_index, approved=False)
-        console.print(f"❌ Rechazado step {step_index} de misión {_short_id('mission', mid)}")
-        console.print(f"   Run status: {run.status}")
-    except ValueError as e:
-        console.print(f"Error: {e}", style="red")
-        raise typer.Exit(1)
-    finally:
-        db.close()
+    """Reject a pending approval gate (alias of approve --reject)."""
+    approve(mission_id=mission_id, step_index=step_index, reject=True, actor=actor, idempotency_key=idempotency_key)
 
 
 @app.command("status")
@@ -2429,6 +2565,23 @@ def status_cmd(json_out: bool = typer.Option(False, "--json")):
     """
     db = _make_session()
     try:
+        from app.db_bootstrap import schema_status, STATE_READY
+
+        _schema = schema_status(db)
+        if _schema["state"] != STATE_READY:
+            if json_out:
+                _json({
+                    "state": _schema["state"],
+                    "reason": _schema["reason"],
+                    "next_step": _schema.get("action"),
+                })
+                return
+            console.print("[bold cyan]Conciencia status[/bold cyan]")
+            console.print(f"{_schema['state']}: {_schema['reason']}")
+            if _schema.get("action"):
+                console.print(f"Siguiente paso: [bold]{_schema['action']}[/bold]")
+            return
+
         from app.models.agent import Agent
         from app.modules.leadhunter.models import Lead
         from app.services.capability_readiness import execution_overview
@@ -2498,11 +2651,53 @@ def status_cmd(json_out: bool = typer.Option(False, "--json")):
 # Fase C — CLI Foundation: init, doctor, agent inspect/run, workflow, runtime/tool/model
 # ---------------------------------------------------------------------------
 
+def _init_local_sqlite(root, conf_dir):
+    """Create/refresh a local SQLite workspace (schema + built-in agents).
+
+    Delegates to the unified, idempotent bootstrap (``app.db_bootstrap``):
+    in-process (no subprocess), no HTTP server, no scheduler, no API keys,
+    never touches the PostgreSQL configuration and never deletes data.
+    """
+    from app.db_bootstrap import bootstrap_database
+
+    db_name = (os.getenv("CONCIENCIA_LOCAL_DB") or "conciencia-local.db").strip() or "conciencia-local.db"
+    db_path = Path(db_name).expanduser()
+    if not db_path.is_absolute():
+        db_path = (Path(root) / db_path).resolve()
+    url = "sqlite:///" + db_path.as_posix()
+    report = bootstrap_database(
+        url, base_dir=root, seed_agents=True, simulated_runtime=True, create_local_admin=True
+    )
+    ok = bool(report.get("ok"))
+    try:
+        (conf_dir / "local.env").write_text(
+            "# Local SQLite demo mode (explicit)\n"
+            f"DATABASE_URL={url}\n"
+            "# PowerShell:  $env:DATABASE_URL='" + url + "'   (or  $env:CONCIENCIA_LOCAL_MODE='1')\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+    detail = ""
+    if not ok:
+        detail = str(report.get("error") or report.get("schema_state") or "bootstrap failed")[-600:]
+    return {
+        "ok": ok,
+        "url": url,
+        "path": str(db_path),
+        "detail": detail,
+        "report": report,
+    }
+
+
+
 @app.command("init")
 def init_cmd(
-    dir: str = typer.Argument(".", help="Directorio del proyecto a inicializar"),
+    dir: str = typer.Argument(".", help="Project directory to initialize"),
+    local: bool = typer.Option(False, "--local", help="Create a local SQLite demo database (schema + agents) and a .conciencia/local.env hint."),
     json_out: bool = typer.Option(False, "--json"),
 ):
+    """Detect project context (git, stack, CI) and create .conciencia/ (--local: SQLite demo DB)."""
     """Detecta contexto del proyecto (git, stack, CI) y crea .conciencia/."""
     from pathlib import Path
 
@@ -2533,65 +2728,124 @@ def init_cmd(
         encoding="utf-8",
     )
 
+    local_info = None
+    if local:
+        local_info = _init_local_sqlite(root, conf_dir)
+
     if json_out:
-        _json(info)
+        _json(dict(info, local_db=local_info) if local_info is not None else info)
         return
     console.print(f"✅ Proyecto inicializado: [cyan]{root.name}[/cyan]")
     console.print(f"   Git: {info['git']} · Branch: {info['branch'] or '-'} · Remotes: {len(info['remotes'])}")
     console.print(f"   Stack: {', '.join(info['stack']) or 'no detectado'}")
     console.print(f"   Creado: {conf_dir}/project.yaml + context.md")
+    if local_info is not None:
+        if local_info["ok"]:
+            console.print(_t(
+                f"   Local SQLite demo DB ready: {local_info['path']}",
+                f"   DB local SQLite demo listo: {local_info['path']}",
+            ), style="green")
+            console.print(_t(
+                "   Next: set DATABASE_URL and run: conciencia doctor",
+                "   Siguiente: exporta DATABASE_URL y corre: conciencia doctor",
+            ))
+            console.print(f"   $env:DATABASE_URL='{local_info['url']}'")
+            console.print("   (see .conciencia/local.env)")
+        else:
+            console.print(f"   Local SQLite demo DB FAILED: {local_info['detail']}", style="red")
+            raise typer.Exit(1)
 
 
 @app.command("doctor")
 def doctor_cmd(json_out: bool = typer.Option(False, "--json")):
-    """Diagnóstico del sistema: DB, tablas, runtimes, embeddings, CLI."""
-    import sqlalchemy
-    from app.services.capability_readiness import execution_overview
-    from app.modules.leadhunter.embeddings import embeddings_enabled, embedding_model
+    """Diagnostico accionable: entorno, DB, esquema, runtimes, embeddings.
 
-    core = []
+    Estados: READY | DEGRADED | NOT_INITIALIZED | BLOCKED. Nunca consulta
+    tablas inexistentes (DX-007) y nunca muestra tracebacks por problemas de
+    configuracion (DX-005). No modifica el estado del sistema.
+    """
+    import platform as _platform
+    import sqlalchemy
+    from app.db_bootstrap import schema_status, STATE_READY
+
+    checks = []
+
+    def _check(name, state, detail, action=None):
+        checks.append({"name": name, "state": state, "detail": detail, "action": action})
+
+    py_ok = sys.version_info >= (3, 11)
+    _check("python", "ready" if py_ok else "blocked", f"Python {_platform.python_version()}",
+           None if py_ok else "Instala Python 3.11 o superior")
+    _check("cli", "ready", f"conciencia {CLI_VERSION}")
+
+    db = None
+    schema = None
+    execution = {"overall": "UNKNOWN", "ready": False, "runtimes": []}
+    semantic = {"state": "unknown", "backend": "-", "model": "-", "indexed": 0,
+                "reason": "esquema no inicializado"}
     try:
         db = _make_session()
         db.execute(sqlalchemy.text("SELECT 1"))
-        core.append({"name": "database", "state": "ready", "reason": "conexión ok"})
-    except Exception as e:  # noqa: BLE001
+        _check("database", "ready", "conexion ok")
+        schema = schema_status(db)
+        if schema["state"] == STATE_READY:
+            _check("schema", "ready", f"{len(schema['tables_present'])} tablas requeridas presentes")
+        elif schema["state"] == "NOT_INITIALIZED":
+            _check("schema", "not_initialized", schema["reason"], schema.get("action"))
+        else:
+            _check("schema", "blocked", schema["reason"], schema.get("action"))
+    except Exception as e:  # noqa: BLE001 - doctor must never raise a traceback
         db = None
-        core.append({"name": "database", "state": "blocked", "reason": str(e)})
+        _check("database", "blocked", f"sin conexion ({type(e).__name__})",
+               "conciencia setup --local  (o configura DATABASE_URL)")
 
-    for table_name in ("missions", "mission_runs", "agents", "workflows"):
+    schema_ready = bool(schema and schema["state"] == STATE_READY)
+    if db is not None and schema_ready:
+        from app.services.capability_readiness import execution_overview
+        execution = execution_overview(db)
+        if execution.get("ready"):
+            _check("execution", "ready", execution.get("overall"))
+        else:
+            _check("execution", "degraded", execution.get("overall"),
+                   "conciencia setup --local  (provider simulado, sin API keys)")
         try:
-            exists = bool(db and sqlalchemy.inspect(db.get_bind()).has_table(table_name))
-            core.append({
-                "name": table_name,
-                "state": "ready" if exists else "blocked",
-                "reason": "tabla disponible" if exists else "tabla no disponible",
-            })
-        except Exception as e:  # noqa: BLE001
-            core.append({"name": table_name, "state": "blocked", "reason": str(e)})
+            from app.services.workspace_semantic import workspace_semantic_status
+            semantic = workspace_semantic_status(db)
+        except Exception:  # noqa: BLE001
+            pass
+    elif db is not None:
+        _check("execution", "not_initialized", "omitido: esquema no inicializado",
+               "conciencia setup --local")
 
-    execution = execution_overview(db) if db else {
-        "overall": "BLOCKED FOR MISSION EXECUTION",
-        "ready": False,
-        "runtimes": [],
-    }
-    semantic = {"enabled": False, "backend": "memory", "model": "-", "simulated": True, "indexed": 0, "state": "disabled", "reason": "DB no disponible"}
-    if db:
-        from app.services.workspace_semantic import workspace_semantic_status
-        semantic = workspace_semantic_status(db)
-    core_ready = all(item["state"] == "ready" for item in core)
-    overall = execution["overall"] if core_ready else "BLOCKED"
-    optional = {
-        "embeddings": {
-            "state": "ready" if embeddings_enabled() else "disabled",
-            "reason": embedding_model(),
-        }
-    }
+    from app.modules.leadhunter.embeddings import embeddings_enabled, embedding_model
+    optional = {"embeddings": {"state": "ready" if embeddings_enabled() else "disabled",
+                               "reason": embedding_model()}}
+
+    if not py_ok or db is None:
+        state, overall = "BLOCKED", "BLOCKED"
+    elif not schema_ready:
+        state, overall = "NOT_INITIALIZED", "NOT_INITIALIZED"
+    else:
+        overall = execution.get("overall") or "UNKNOWN"
+        if execution.get("ready") and overall == "READY":
+            state = "READY"
+        else:
+            state = "DEGRADED"
+
+    next_steps = []
+    for c in checks:
+        if c.get("action") and c["action"] not in next_steps:
+            next_steps.append(c["action"])
+
     report = {
         "overall": overall,
-        "core": core,
+        "state": state,
+        "checks": checks,
+        "core": [{"name": c["name"], "state": c["state"], "reason": c["detail"]} for c in checks],
         "execution": execution,
         "workspace_semantic": semantic,
         "optional": optional,
+        "next_steps": next_steps,
     }
 
     if json_out:
@@ -2599,37 +2853,261 @@ def doctor_cmd(json_out: bool = typer.Option(False, "--json")):
         if db:
             db.close()
         return
-    table = Table(title="Conciencia doctor · Core")
-    table.add_column("Capacidad", style="cyan")
+
+    console.print("[bold cyan]Conciencia Platform[/bold cyan]")
+    table = Table(title="Conciencia doctor \u00b7 Core")
+    table.add_column("Check", style="cyan")
     table.add_column("Estado")
-    table.add_column("Razón")
-    for item in core:
-        table.add_row(item["name"], item["state"], item["reason"])
+    table.add_column("Detalle")
+    for c in checks:
+        table.add_row(c["name"], c["state"], c["detail"])
     console.print(table)
 
-    runtime_table = Table(title="Mission execution")
-    for column in ("Runtime", "Estado", "Detectado", "Habilitado", "Razón"):
-        runtime_table.add_column(column, style="cyan" if column == "Runtime" else None)
-    for runtime in execution["runtimes"]:
-        runtime_table.add_row(
-            runtime["name"],
-            runtime["state"],
-            str(runtime.get("detected", "-")),
-            str(runtime["enabled"]),
-            runtime["reason"],
-        )
-    console.print(runtime_table)
-    semantic_table = Table(title="Workspace semantic")
-    semantic_table.add_column("Key", style="cyan")
-    semantic_table.add_column("Value")
-    for key in ("state", "backend", "model", "indexed", "reason"):
-        semantic_table.add_row(key, str(semantic.get(key) or "-"))
-    console.print(semantic_table)
-    console.print(f"\nOverall: [bold]{overall}[/bold]")
+    if execution.get("runtimes"):
+        runtime_table = Table(title="Mission execution")
+        for column in ("Runtime", "Estado", "Detectado", "Habilitado", "Adapter", "Ejecuta", "Raz\u00f3n"):
+            runtime_table.add_column(column, style="cyan" if column == "Runtime" else None)
+        for runtime in execution["runtimes"]:
+            adapter = runtime.get("adapter_available")
+            adapter_text = "n/a" if adapter is None else ("si" if adapter else "NO")
+            runtime_table.add_row(
+                runtime["name"],
+                runtime["state"],
+                str(runtime.get("detected", "-")),
+                str(runtime["enabled"]),
+                adapter_text,
+                "si" if runtime.get("execution_supported") else "NO",
+                runtime["reason"],
+            )
+        console.print(runtime_table)
+
+    if schema_ready:
+        semantic_table = Table(title="Workspace semantic")
+        semantic_table.add_column("Key", style="cyan")
+        semantic_table.add_column("Value")
+        for key in ("state", "backend", "model", "indexed", "reason"):
+            semantic_table.add_row(key, str(semantic.get(key) or "-"))
+        console.print(semantic_table)
+
+    console.print(f"\nOverall: [bold]{overall}[/bold]  (state: {state})")
+    if next_steps:
+        console.print("Next step:")
+        for step in next_steps:
+            console.print(f"  {step}")
     if db:
         db.close()
-    if overall in {"BLOCKED", "BLOCKED FOR MISSION EXECUTION"}:
+    if overall in {"BLOCKED", "BLOCKED FOR MISSION EXECUTION", "NOT_INITIALIZED"}:
         raise typer.Exit(1)
+
+
+@app.command("setup")
+def setup_cmd(
+    local: bool = typer.Option(False, "--local", help="Workspace local con SQLite (sin Docker, sin API keys, sin servidores)"),
+    db_url: Optional[str] = typer.Option(None, "--db", help="DATABASE_URL o ruta de archivo SQLite explicita"),
+    no_simulated: bool = typer.Option(False, "--no-simulated", help="No configurar el provider simulado"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Inicializa (idempotente) el workspace: esquema, agentes built-in y runtime simulado.
+
+    Reejecutable sin duplicar registros ni borrar datos. No inicia FastAPI,
+    schedulers, workers ni integraciones externas.
+    """
+    from app.db_bootstrap import bootstrap_database
+    from app.paths import write_home_config, local_database_url
+
+    explicit = None
+    source_hint = None
+    if db_url:
+        explicit = db_url if "://" in db_url else "sqlite:///" + db_url
+        source_hint = "explicit"
+    elif local:
+        explicit = local_database_url()
+        source_hint = "local"
+
+    report = bootstrap_database(
+        explicit,
+        seed_agents=True,
+        simulated_runtime=not no_simulated,
+        create_local_admin=True,
+    )
+    if source_hint:
+        report["source"] = source_hint
+
+    if report.get("ok") and (local or (explicit or "").startswith("sqlite")):
+        try:
+            write_home_config({"mode": "local", "local_db": report["url"]})
+        except OSError:
+            report.setdefault("warnings", []).append("no se pudo escribir $CONCIENCIA_HOME/config.json")
+
+    if json_out:
+        public = dict(report)
+        admin = public.get("created_admin") or {}
+        if admin.get("password"):
+            admin = {k: v for k, v in admin.items() if k != "password"}
+            admin["password"] = "<generated-once>"
+            public["created_admin"] = admin
+        _json(public)
+        if not report.get("ok"):
+            raise typer.Exit(2)
+        return
+
+    console.print("[bold cyan]Conciencia setup[/bold cyan]")
+    if not report.get("ok"):
+        console.print(f"[red]No se pudo inicializar la base de datos[/red]")
+        if report.get("error"):
+            console.print(f"  {report['error']}")
+        for w in report.get("warnings", []):
+            console.print(f"  warning: {w}")
+        console.print("Next step: revisa DATABASE_URL (o usa: conciencia setup --local)")
+        raise typer.Exit(2)
+
+    if report.get("db_path"):
+        console.print(f"[OK] Database   {report['db_path']}")
+    else:
+        console.print(f"[OK] Database   {report['url']}")
+    for step in report.get("steps", []):
+        if step.get("name") == "schema":
+            created = step.get("created_tables") or []
+            console.print(f"[OK] Schema     {step.get('table_count')} tablas ({len(created)} creadas en esta ejecucion)")
+        elif step.get("name") == "agents":
+            console.print(f"[OK] Agents     {step.get('created') and len(step['created']) or 0} creados, "
+                          f"{step.get('updated') and len(step['updated']) or 0} actualizados")
+        elif step.get("name") == "simulated_runtime":
+            changed = step.get("changed") or []
+            console.print("[OK] Runtime    provider simulado" + (f" ({', '.join(changed)})" if changed else " (ya configurado)"))
+    admin = report.get("created_admin") or {}
+    if admin.get("created"):
+        console.print(f"[OK] Local admin usuario '{admin.get('username')}' (rol {admin.get('role')})")
+        if admin.get("password"):
+            console.print(f"     password local (se muestra una sola vez): {admin['password']}")
+    console.print("Next step:")
+    console.print("  conciencia doctor")
+    console.print("  conciencia demo")
+
+
+@app.command("demo")
+def demo_cmd(
+    actor: Optional[str] = typer.Option(None, "--actor", help="Usuario aprobador (default: CONCIENCIA_ACTOR, config o 'admin')"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Primera mision simulada end-to-end: crear, planear, ejecutar, aprobar, inspeccionar.
+
+    Determinista, sin llamadas externas y con costo $0 (provider simulado).
+    Los controles de gobernanza (aprobacion humana, budget, auditoria) se
+    ejecutan igual que en una mision real.
+    """
+    from app.db_bootstrap import schema_status, STATE_READY
+    from app.paths import home_config
+    from app.services import approval_service, mission_service
+    from app.models.workflow import WorkflowRun
+    from app.models.signal import Signal, Evidence
+    from app.models.audit import AuditEvent
+
+    db = _make_session()
+    try:
+        schema = schema_status(db)
+        if schema["state"] != STATE_READY:
+            if json_out:
+                _json({"ok": False, "state": schema["state"], "reason": schema["reason"],
+                       "next_step": schema.get("action")})
+                raise typer.Exit(1)
+            console.print(f"[yellow]Base de datos no inicializada: {schema['reason']}[/yellow]")
+            console.print("Next step: [bold]conciencia setup --local[/bold]")
+            raise typer.Exit(1)
+
+        actor_name = actor or os.getenv("CONCIENCIA_ACTOR") or str(home_config().get("local_actor") or "admin")
+        try:
+            actor_obj = approval_service.actor_from_username(db, actor_name)
+        except approval_service.AuthorizationError as e:
+            console.print(f"Error: {e}", style="red")
+            console.print("Next step: conciencia setup --local  (crea el usuario local 'admin') o pasa --actor <usuario>", style="yellow")
+            raise typer.Exit(1)
+
+        audit_before = db.query(AuditEvent).count()
+
+        mission = mission_service.create_mission(
+            db,
+            name="Demo: simulated research mission",
+            objective="Mision simulada determinista de investigacion (sin llamadas externas, costo $0)",
+            type="research",
+            runtime="generic",
+        )
+        mission = mission_service.plan_mission(db, mission)
+        run = mission_service.run_mission(db, mission)
+        db.refresh(run)
+
+        approvals = 0
+        while approvals < 10:
+            wf_run = (db.query(WorkflowRun).filter(WorkflowRun.id == run.workflow_run_id).first()
+                      if run.workflow_run_id else None)
+            pending = [x for x in ((wf_run.step_results if wf_run else None) or [])
+                       if x.get("status") == "waiting_approval"]
+            if not pending:
+                break
+            gate = pending[0]
+            approval_service.approve_gate(
+                db, str(run.workflow_run_id), int(gate.get("step_index", 0)),
+                approved=True, actor=actor_obj,
+            )
+            approvals += 1
+            db.refresh(run)
+
+        db.refresh(mission)
+        db.refresh(run)
+        wf_run = (db.query(WorkflowRun).filter(WorkflowRun.id == run.workflow_run_id).first()
+                  if run.workflow_run_id else None)
+        step_summary = [
+            {"step_index": x.get("step_index"), "name": x.get("step_name") or x.get("name"),
+             "status": x.get("status"), "runtime": x.get("runtime"), "simulated": x.get("simulated")}
+            for x in ((wf_run.step_results if wf_run else None) or [])
+        ]
+        signals = db.query(Signal).filter(Signal.mission_id == mission.id).count()
+        evidence = (db.query(Evidence).join(Signal, Evidence.signal_id == Signal.id)
+                    .filter(Signal.mission_id == mission.id).count())
+        audit_delta = db.query(AuditEvent).count() - audit_before
+        cost = run.cost_usd or {}
+        simulated_steps = sum(1 for x in step_summary if x.get("simulated"))
+
+        summary = {
+            "ok": run.status == "completed",
+            "mission": {"id": str(mission.id), "ref": _mission_ref(mission), "name": mission.name,
+                        "status": mission.status, "workflow_id": mission.workflow_id},
+            "run": {"id": str(run.id), "status": run.status},
+            "approvals_processed": approvals,
+            "actor": actor_name,
+            "steps": step_summary,
+            "simulated_steps": simulated_steps,
+            "cost_usd": cost,
+            "cost_note": "simulated: $0 total, provider=simulated, no external calls",
+            "signals": signals,
+            "evidence": evidence,
+            "audit_events": audit_delta,
+        }
+
+        if json_out:
+            _json(summary)
+            if not summary["ok"]:
+                raise typer.Exit(1)
+            return
+
+        console.print("[bold cyan]Conciencia demo \u2014 simulated first mission[/bold cyan]")
+        console.print(f"[1/7] setup check      READY (local workspace)")
+        console.print(f"[2/7] mission created  {_mission_ref(mission)} \u00b7 {mission.name}")
+        console.print(f"[3/7] mission planned  workflow {mission.workflow_id}")
+        console.print(f"[4/7] mission run      status={run.status}")
+        console.print(f"[5/7] approvals        {approvals} gate(s) approved by '{actor_name}'")
+        for st in step_summary:
+            console.print(f"      - step {st.get('step_index')}: {st.get('name')} [{st.get('status')}]"
+                          + (" (simulated)" if st.get("simulated") else ""))
+        console.print(f"[6/7] cost (simulated) ${float(cost.get('total', 0) or 0):.2f} \u00b7 $0 real")
+        console.print(f"[7/7] trace            signals={signals} evidence={evidence} audit_events={audit_delta}")
+        console.print(f"\nMission status: [bold]{mission.status}[/bold] \u00b7 run {run.status}")
+        console.print("Next step:")
+        console.print(f"  conciencia mission inspect {_mission_ref(mission)}")
+        if not summary["ok"]:
+            raise typer.Exit(1)
+    finally:
+        db.close()
 
 
 @app.command("tool")
@@ -2693,15 +3171,19 @@ def runtime_list(json_out: bool = typer.Option(False, "--json")):
             _json(rows)
             return
         table = Table(title="Runtimes")
-        for col in ("Nombre", "Tipo", "Detectado", "Habilitado", "Estado", "Razón"):
+        for col in ("Nombre", "Tipo", "Detectado", "Habilitado", "Estado", "Adapter", "Ejecuta", "Razón"):
             table.add_column(col, style="cyan")
         for row in rows:
+            adapter = row.get("adapter_available")
+            adapter_text = "n/a" if adapter is None else ("sí" if adapter else "NO")
             table.add_row(
                 row["name"],
                 row["type"],
                 str(row.get("detected", "-")),
                 str(row["enabled"]),
                 row["state"],
+                adapter_text,
+                "sí" if row.get("execution_supported") else "NO",
                 row["reason"],
             )
         console.print(table)
@@ -2889,6 +3371,7 @@ def agent_run(
     agent_id: str = typer.Argument(..., help="ID o rol del agente (dev, ops, research…)"),
     task: str = typer.Argument(..., help="Tarea a ejecutar"),
     runtime: Optional[str] = typer.Option(None, "--runtime", help="Override de runtime (codex, openclaw…)"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key de la reserva de presupuesto"),
     json_out: bool = typer.Option(False, "--json"),
 ):
     """Ejecuta el agente con una tarea (adapter de su runtime)."""
@@ -2935,28 +3418,62 @@ def agent_run(
             config=agent.config or {},
         )
 
+        # G2: unified governed dispatch — reserve budget before execution.
+        from app.services import budget_service
+        estimate = float(getattr(agent, "cost_per_execution", 0) or 0)
+        try:
+            reservation = budget_service.authorize_dispatch(
+                db, estimate_usd=estimate, operation="agent_run",
+                scope_key=f"agent:{agent.id}", idempotency_key=idempotency_key,
+                meta={"agent_id": str(agent.id), "runtime": runtime_name, "provider": provider_name},
+            )
+        except budget_service.BudgetDenied as e:
+            console.print(f"Error: budget_denied: {e}", style="red")
+            raise typer.Exit(1)
+
         execution = AgentExecution(agent_id=agent.id, status=ExecutionStatus.RUNNING, started_at=_dt.utcnow())
         db.add(execution)
         db.commit()
         db.refresh(execution)
 
-        if runtime_name == "generic" or runtime_name == getattr(agent, "runtime", None):
-            adapter = get_adapter(runtime_name)
-            if not adapter:
-                console.print(f"Runtime '{runtime_name}' sin adapter", style="red")
-                raise typer.Exit(1)
-            result = adapter.dispatch_task(identity, task, None)
-        else:
-            from app.core.agent_runtime import run_in_runtime
-            from app.adapters.base import DispatchResult
-            cli = run_in_runtime(db, runtime_name, task, None)
-            result = DispatchResult(ok=cli.ok, status=cli.status, output=cli.output, error=cli.error, runtime=cli.runtime)
+        try:
+            if runtime_name == "generic" or runtime_name == getattr(agent, "runtime", None):
+                adapter = get_adapter(runtime_name)
+                if not adapter:
+                    console.print(f"Runtime '{runtime_name}' sin adapter", style="red")
+                    budget_service.release(db, reservation["id"], note="runtime adapter missing")
+                    raise typer.Exit(1)
+                result = adapter.dispatch_task(identity, task, None)
+            else:
+                from app.core.agent_runtime import run_in_runtime
+                from app.adapters.base import DispatchResult
+                cli = run_in_runtime(db, runtime_name, task, None)
+                result = DispatchResult(ok=cli.ok, status=cli.status, output=cli.output, error=cli.error, runtime=cli.runtime)
+        except typer.Exit:
+            raise
+        except Exception as e:
+            try:
+                if budget_service.is_ambiguous_error(e):
+                    budget_service.mark_uncertain(db, reservation["id"], reason=str(e)[:200])
+                else:
+                    budget_service.release(db, reservation["id"], note=f"agent run exception: {str(e)[:180]}")
+            except Exception:  # noqa: BLE001
+                pass
+            console.print(f"❌ {agent.name} error: {e}", style="red")
+            raise typer.Exit(1)
 
         if not result.ok or result.status == "failed":
             execution.status = ExecutionStatus.FAILED
             execution.error_message = result.error
             execution.completed_at = _dt.utcnow()
             db.commit()
+            try:
+                if budget_service.is_ambiguous_error(result.error or ""):
+                    budget_service.mark_uncertain(db, reservation["id"], reason=(result.error or "")[:200])
+                else:
+                    budget_service.release(db, reservation["id"], note=(result.error or "agent run failed")[:200])
+            except Exception:  # noqa: BLE001
+                pass
             console.print(f"❌ {agent.name} falló: {result.error}", style="red")
             raise typer.Exit(1)
 
@@ -2964,6 +3481,18 @@ def agent_run(
         execution.output = result.output
         execution.completed_at = _dt.utcnow()
         db.commit()
+
+        actual = 0.0
+        try:
+            if getattr(result, "usage", None):
+                actual = float((result.usage or {}).get("cost_estimate_usd") or 0.0)
+        except (TypeError, ValueError):
+            actual = 0.0
+        try:
+            budget_service.settle(db, reservation["id"], actual,
+                                  attribution={"agent_id": str(agent.id), "runtime": runtime_name})
+        except Exception:  # noqa: BLE001
+            pass
 
         if json_out:
             _json({"agent": agent.name, "status": "completed", "output": result.output, "execution_id": str(execution.id)})
@@ -3068,17 +3597,50 @@ def workflow_inspect(workflow_id: str = typer.Argument(...)):
 
 @workflow_app.command("run")
 @app.command("workflow-run", hidden=True)
-def workflow_run_cmd(workflow_id: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+def workflow_run_cmd(
+    workflow_id: str = typer.Argument(...),
+    json_out: bool = typer.Option(False, "--json"),
+    idempotency_key: Optional[str] = typer.Option(None, "--idempotency-key", help="Idempotency-Key de la reserva de presupuesto"),
+):
     """Ejecuta un workflow directamente (workflow_engine)."""
     db = _make_session()
     try:
         from app.models.workflow import Workflow
-        from app.services import workflow_engine
+        from app.services import budget_service, workflow_engine
         wf = db.query(Workflow).filter(Workflow.id == workflow_id).first()
         if not wf:
             console.print(f"Workflow no encontrado: {workflow_id}", style="red")
             raise typer.Exit(1)
-        run = workflow_engine.execute_workflow(db, wf.id)
+        # G2: unified governed dispatch — reserve budget before execution.
+        try:
+            reservation = budget_service.authorize_dispatch(
+                db, estimate_usd=budget_service.estimate_workflow_usd(wf),
+                operation="workflow_run", scope_key=f"workflow:{wf.id}",
+                idempotency_key=idempotency_key, meta={"workflow_id": wf.id},
+            )
+        except budget_service.BudgetDenied as e:
+            console.print(f"Error: budget_denied: {e}", style="red")
+            raise typer.Exit(1)
+        try:
+            run = workflow_engine.execute_workflow(db, wf.id)
+        except Exception as e:  # noqa: BLE001
+            try:
+                if budget_service.is_ambiguous_error(e):
+                    budget_service.mark_uncertain(db, reservation["id"], reason=str(e)[:200])
+                else:
+                    budget_service.release(db, reservation["id"], note="workflow run failed")
+            except Exception:  # noqa: BLE001
+                pass
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        actual = round(sum(float(s.get("cost") or 0) for s in (run.step_results or [])), 6)
+        try:
+            budget_service.settle(
+                db, reservation["id"], actual,
+                attribution={"workflow_id": wf.id, "workflow_run_id": run.id},
+            )
+        except Exception:  # noqa: BLE001
+            pass
         if json_out:
             _json(run.to_dict())
             return

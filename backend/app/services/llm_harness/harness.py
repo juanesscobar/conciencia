@@ -11,6 +11,8 @@ from .providers import (
     GoogleAdapter,
     OllamaAdapter,
     OpenRouterAdapter,
+    NebiusAdapter,
+    SimulatedAdapter,
 )
 from .cost_tracker import CostTracker
 
@@ -23,7 +25,13 @@ PROVIDER_REGISTRY: Dict[str, ProviderAdapter] = {
     "google": GoogleAdapter(),
     "ollama": OllamaAdapter(),
     "openrouter": OpenRouterAdapter(),
+    "nebius": NebiusAdapter(),
+    # Offline, deterministic provider for the local CLI profile (no API key, $0).
+    "simulated": SimulatedAdapter(),
 }
+
+# Providers that do not require an API key.
+KEYLESS_PROVIDERS = {"ollama", "simulated"}
 
 
 def get_provider(name: str) -> Optional[ProviderAdapter]:
@@ -54,7 +62,7 @@ def run_with_harness(
     Raises:
         HarnessError: If all providers fail
     """
-    if not config.api_key and config.provider != "ollama":
+    if not config.api_key and config.provider not in KEYLESS_PROVIDERS:
         raise HarnessError(f"API key required for provider '{config.provider}'")
 
     providers_to_try = [config.provider] + config.fallback_providers

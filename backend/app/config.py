@@ -9,10 +9,43 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 GITHUB_USERNAME = os.getenv("GITHUB_USERNAME", "juanesscobar")
 
 # Database — PostgreSQL always
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql://missioncontrol:missioncontrol@localhost:5432/missioncontrol"
+# Database: PostgreSQL by default. Production behavior unchanged.
+# Explicit local/demo mode: CONCIENCIA_LOCAL_MODE=1 (with no DATABASE_URL set)
+# uses a local SQLite file so developers can try the CLI without Postgres.
+_DEFAULT_POSTGRES_URL = "postgresql://missioncontrol:missioncontrol@localhost:5432/missioncontrol"
+_ENV_DATABASE_URL = (os.getenv("DATABASE_URL") or "").strip()
+# Cross-platform resolution lives in app.paths (v0.6.1): local mode (env flag or
+# $CONCIENCIA_HOME/config.json) uses $CONCIENCIA_HOME/data/conciencia.db, and
+# relative SQLite URLs resolve against the CWD instead of the package directory.
+from app.paths import (  # noqa: E402
+    local_database_url,
+    local_mode_requested,
+    normalize_database_url,
 )
+
+LOCAL_MODE = bool(not _ENV_DATABASE_URL and local_mode_requested())
+LOCAL_SQLITE_PATH = os.getenv("CONCIENCIA_LOCAL_DB", "conciencia-local.db").strip() or "conciencia-local.db"
+def _resolve_default_database_url() -> str:
+    """Default DATABASE_URL when the user did not configure one.
+
+    Keeps PostgreSQL as the default when a PostgreSQL driver is importable
+    (existing behaviour). In a plain `pip install conciencia-platform` (core
+    extras only, no psycopg2) it falls back to the local SQLite profile so the
+    CLI can start without installing a database driver.
+    """
+    if _ENV_DATABASE_URL:
+        return normalize_database_url(_ENV_DATABASE_URL)
+    if local_mode_requested():
+        return local_database_url()
+    try:
+        import psycopg2  # noqa: F401
+    except Exception:  # noqa: BLE001 - driver not installed -> local SQLite profile
+        return local_database_url()
+    return _DEFAULT_POSTGRES_URL
+
+
+DATABASE_URL = local_database_url() if LOCAL_MODE else _resolve_default_database_url()
+DATABASE_IS_SQLITE = DATABASE_URL.startswith("sqlite")
 
 # Redis
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")

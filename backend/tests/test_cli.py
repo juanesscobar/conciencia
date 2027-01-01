@@ -6,6 +6,7 @@ Se apunta a la DB de test con DATABASE_URL.
 """
 
 import json
+import pathlib
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,11 +44,15 @@ def _seed(db, company="Farmacia San Roque", industry="farmacia", region="Asuncio
 
 
 class TestHealth:
-    def test_cli_relative_sqlite_url_is_independent_of_cwd(self):
+    def test_cli_relative_sqlite_url_resolves_against_cwd(self):
+        """DX-004: relative SQLite URLs resolve against the CWD, never against
+        the package installation directory (no more backend/backend/...)."""
         import cli as cli_module
 
         resolved = cli_module._cli_database_url("sqlite:///./missioncontrol.db")
-        assert resolved.replace("\\", "/").endswith("backend/missioncontrol.db")
+        expected = (pathlib.Path.cwd() / "missioncontrol.db").resolve().as_posix()
+        assert resolved == f"sqlite:///{expected}"
+        assert "/backend/backend/" not in resolved
 
     def test_health_ok(self):
         res = runner.invoke(app, ["health"])
@@ -241,9 +246,15 @@ class TestTerminalV1:
         assert "conciencia approve" in res.stdout
 
     def test_approve_infers_single_pending_step(self, db):
+        from app.models.user import User
+        from app.services.auth import hash_password
+
+        db.add(User(email="approver@test.com", username="approver",
+                    hashed_password=hash_password("test123"), role="admin"))
+        db.commit()
         mission = self._seed_waiting_approval(db, [(0, "Human gate")])
 
-        res = runner.invoke(app, ["approve", f"M-{str(mission.id)[:8]}"])
+        res = runner.invoke(app, ["approve", f"M-{str(mission.id)[:8]}", "--actor", "approver"])
         assert res.exit_code == 0, res.stdout
         assert "Aprobado step 0" in res.stdout
 

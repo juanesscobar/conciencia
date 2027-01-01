@@ -122,6 +122,13 @@ def mission_economics(db: Session, mission_id: str) -> dict:
                 actions += sa
                 tool_calls += st
 
+    from app.services import budget_service
+
+    try:
+        budget_summary = budget_service.snapshot(db, mission.id)
+    except Exception:  # noqa: BLE001
+        budget_summary = None
+
     return {
         "mission_id": str(mission.id),
         "mission_name": mission.name,
@@ -141,6 +148,8 @@ def mission_economics(db: Session, mission_id: str) -> dict:
         "actions_count": actions,
         "tool_calls_count": tool_calls,
         "outcomes": outcomes,
+        # G2: reserved / settled / uncertain / available budget through the existing interface
+        "budget": budget_summary,
     }
 
 
@@ -202,6 +211,13 @@ def platform_economics(db: Session, days: int = 30) -> dict:
         llm_total += float(cr.cost_usd or 0.0)
         llm_tokens += int(cr.total_tokens or 0)
 
+    from app.services import budget_service
+
+    try:
+        budget_summary = budget_service.platform_snapshot(db)
+    except Exception:  # noqa: BLE001
+        budget_summary = None
+
     return {
         "period_days": days,
         "since": since.isoformat() + "Z",
@@ -222,6 +238,8 @@ def platform_economics(db: Session, days: int = 30) -> dict:
         "runtime_usage": dict(sorted(by_runtime.items(), key=lambda kv: -kv[1])),
         "actions_count": actions,
         "tool_calls_count": tool_calls,
+        # G2: reserved / settled / uncertain / available budget (all scopes) via existing interface
+        "budget": budget_summary,
         "note": "sin billing — solo inspección",
     }
 

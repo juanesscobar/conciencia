@@ -1,0 +1,24 @@
+{
+ "backfill": {
+  "examined": 8,
+  "updated": 8
+ },
+ "duplicate_groups": [],
+ "duplicate_group_count": 0,
+ "unallocated": {
+  "total_records": 151,
+  "total_usd": 1.006531,
+  "unallocated_records": 151,
+  "unallocated_usd": 1.006531,
+  "records_with_cost_kind": 143,
+  "attribution_coverage": 0.0
+ },
+ "provenance_counts": {
+  "imported": 143,
+  "null": 8
+ },
+ "environments": [
+  "local",
+  "null"
+ ]
+}

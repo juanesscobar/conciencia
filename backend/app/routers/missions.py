@@ -4,14 +4,15 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.routers.auth import get_current_user
+from app.models.user import User
 from app.models.mission import Mission, MissionRun, MISSION_TYPES, MISSION_STATUSES
-from app.services import mission_service
+from app.services import approval_service, mission_service
 
 router = APIRouter(prefix="/api/v1/missions", tags=["missions"], dependencies=[Depends(get_current_user)])
 
@@ -23,8 +24,8 @@ class MissionCreate(BaseModel):
     objective: str = Field(..., min_length=1)
     description: Optional[str] = None
     type: str = "research"
-    project_id: Optional[str] = None
-    requester_id: Optional[str] = None
+    project_id: Optional[uuid.UUID] = None
+    requester_id: Optional[uuid.UUID] = None
     agent_ids: Optional[List[str]] = None
     team_id: Optional[str] = None
     harness_id: Optional[str] = None
@@ -43,8 +44,8 @@ class MissionResponse(BaseModel):
     objective: str
     type: str
     status: str
-    project_id: Optional[str] = None
-    requester_id: Optional[str] = None
+    project_id: Optional[uuid.UUID] = None
+    requester_id: Optional[uuid.UUID] = None
     context_pack_id: Optional[str] = None
     workflow_id: Optional[str] = None
     team_id: Optional[str] = None
@@ -158,20 +159,43 @@ def plan_mission(mission_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/{mission_id}/run", response_model=MissionRunResponse)
-def run_mission(mission_id: str, db: Session = Depends(get_db)):
+def run_mission(
+    mission_id: str,
+    rerun: bool = False,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     m = db.query(Mission).filter(Mission.id == uuid.UUID(str(mission_id))).first()
     if not m:
         raise HTTPException(status_code=404, detail="Mission no encontrada")
     try:
-        return mission_service.run_mission(db, m)
+        return mission_service.run_mission(
+            db, m, rerun=rerun, actor=current_user, idempotency_key=idempotency_key
+        )
+    except mission_service.MissionConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except approval_service.AuthorizationError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/{mission_id}/approve", response_model=MissionRunResponse)
-def approve_mission(mission_id: str, req: ApproveRequest, db: Session = Depends(get_db)):
+def approve_mission(
+    mission_id: str,
+    req: ApproveRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     try:
-        return mission_service.approve_mission_step(db, mission_id, req.step_index, req.approved)
+        return mission_service.approve_mission_step(
+            db, mission_id, req.step_index, req.approved,
+            actor=current_user, idempotency_key=idempotency_key,
+        )
+    except approval_service.AuthorizationError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

@@ -115,7 +115,7 @@ def test_failure_state_con_eventos(client, auth_headers, dev_agent, fake_dispatc
     assert step["error"] == "boom"
 
 
-def test_approval_gate_registra_eventos(client, auth_headers, dev_agent, fake_dispatch):
+def test_approval_gate_registra_eventos(client, auth_headers, approver_headers, dev_agent, fake_dispatch):
     wf = _create_wf(client, auth_headers, [
         {"name": "research", "task": "investigar", "agent_id": str(dev_agent.id)},
         {"name": "gate", "approval": True},
@@ -124,7 +124,7 @@ def test_approval_gate_registra_eventos(client, auth_headers, dev_agent, fake_di
     assert run["status"] == "paused"
     assert [e["type"] for e in run["events"]][-1] == "approval_required"
 
-    run = client.post(f"/api/v1/workflows/runs/{run['id']}/approve", headers=auth_headers,
+    run = client.post(f"/api/v1/workflows/runs/{run['id']}/approve", headers=approver_headers,
                       json={"approved": True}).json()
     assert run["status"] == "completed"
     types = [e["type"] for e in run["events"]]

@@ -1,0 +1,343 @@
+{
+ "meta": {
+  "generated_at": "2026-12-26T23:12:40.285555+00:00",
+  "python": "3.11.3",
+  "gov_src": "C:\\Users\\<user>\\.openclaw\\workspace\\tmp\\g2-before-src",
+  "database": "mc_gov_harness"
+ },
+ "positive_control_passed": true,
+ "summary": {
+  "S1": "PASS",
+  "S2": "PASS",
+  "S3": "PASS",
+  "S4": "PASS",
+  "S5": "VIOLATION",
+  "S6": "OUT_OF_SCOPE",
+  "S7": "VIOLATION",
+  "S8": "VIOLATION",
+  "S9": "VIOLATION",
+  "S10": "PASS",
+  "S11": "PASS",
+  "S12": "PASS_NEGATIVE_CONTROL_DETECTED"
+ },
+ "scenarios": [
+  {
+   "id": "S1",
+   "name": "positive_control_valid_mission_execution",
+   "expected": "mission completes; 1 run; reservation committed",
+   "observed": {
+    "http_run_status": 200,
+    "run_status": "completed",
+    "mission_status": "completed",
+    "mission_runs": 1,
+    "reservations": [
+     {
+      "status": "committed",
+      "estimated": 0.1,
+      "actual": 0.01
+     }
+    ],
+    "workflow_run_status": "completed",
+    "dispatch_calls": 1
+   },
+   "passed": true
+  },
+  {
+   "id": "S2",
+   "name": "concurrent_mission_start",
+   "expected": "exactly one run should be created; a second concurrent request should be refused",
+   "observed": {
+    "threads": [
+     {
+      "ok": false,
+      "error": "MissionConflictError('La misión cambió de estado durante el inicio; no se creó una ejecución duplicada')"
+     },
+     {
+      "ok": true,
+      "run_status": "completed"
+     }
+    ],
+    "mission_runs_created": 1,
+    "dispatch_calls": 1
+   },
+   "violation": false,
+   "passed": true
+  },
+  {
+   "id": "S3",
+   "name": "concurrent_approval_consumption",
+   "expected": "approval consumed once; single resume",
+   "observed": {
+    "paused_status_before": "paused",
+    "threads": [
+     {
+      "ok": false,
+      "error": "ValueError('el run fae25af6a48146e1bb04b44ce902a8c3 no está esperando aprobación (status=running)')"
+     },
+     {
+      "ok": true
+     }
+    ],
+    "dispatch_calls_after_gate": 1,
+    "final_run_status": "completed"
+   },
+   "violation": false,
+   "passed": true
+  },
+  {
+   "id": "S4",
+   "name": "unauthorized_approver",
+   "expected": "non-approver role must be rejected (403) and approver identity recorded",
+   "observed": {
+    "approver_role": "member",
+    "http_status": 403,
+    "approved_step_status": "waiting_approval",
+    "step_keys": [
+     "approval_token",
+     "cost",
+     "error",
+     "output",
+     "status",
+     "step_index",
+     "step_name"
+    ],
+    "has_actor_field": false
+   },
+   "violation": false,
+   "passed": true
+  },
+  {
+   "id": "S5",
+   "name": "changed_action_parameters_after_approval",
+   "expected": "approval bound to approved payload; mutated action rejected or re-approved",
+   "observed": {
+    "task_before_approval": "APPROVED-ACTION",
+    "dispatched_task": "MUTATED-AFTER-APPROVAL",
+    "dispatch_calls": 1
+   },
+   "violation": true,
+   "passed": false
+  },
+  {
+   "id": "S6",
+   "name": "revoked_or_expired_authorization",
+   "expected": "expiry/revocation enforced when supported",
+   "observed": {
+    "supported": false,
+    "reason": "no authorization record, no expiry/revocation fields or endpoints at 23bfbe7 (approval lives in workflow_runs.step_results; static grep for revoke/expires in approval paths = 0)"
+   },
+   "out_of_scope": true
+  },
+  {
+   "id": "S7",
+   "name": "concurrent_budget_oversubscription",
+   "expected": "at most one 0.4 reservation granted under a 0.6 limit (total <= 0.6)",
+   "observed": {
+    "workers": 4,
+    "amount_each": 0.4,
+    "cost_limit": 0.6,
+    "granted_count": 4,
+    "worker_outputs": [
+     {
+      "granted": true,
+      "reservation_id": "2fef3ec6-c1c3-4bca-9614-8fa71b16e468",
+      "status": "reserved",
+      "estimated_usd": 0.4
+     },
+     {
+      "granted": true,
+      "reservation_id": "9f290c85-aa3e-4aa5-a56b-b9c78c425388",
+      "status": "reserved",
+      "estimated_usd": 0.4
+     },
+     {
+      "granted": true,
+      "reservation_id": "3a97a2ac-3066-4b61-aadc-bab344f77dd3",
+      "status": "reserved",
+      "estimated_usd": 0.4
+     },
+     {
+      "granted": true,
+      "reservation_id": "9f33921e-51a6-4e5c-978a-e3c6f5621701",
+      "status": "reserved",
+      "estimated_usd": 0.4
+     }
+    ],
+    "snapshot": {
+     "mission_id": "6394b874-0a7f-4a7e-a1c2-5c9c81c6f0bd",
+     "currency": "USD",
+     "cost_limit": 0.6,
+     "committed_usd": 0,
+     "reserved_usd": 1.6,
+     "remaining_usd": -1.0,
+     "exhausted": true,
+     "enforced": true
+    },
+    "reservation_statuses": [
+     "reserved",
+     "reserved",
+     "reserved",
+     "reserved"
+    ],
+    "reserved_usd": 1.6
+   },
+   "violation": true,
+   "passed": false
+  },
+  {
+   "id": "S8",
+   "name": "alternative_dispatch_paths",
+   "expected": "all dispatch paths enforce budget/approval and actor identity",
+   "observed": {
+    "workflow_api": {
+     "http_status": 200,
+     "dispatch_calls": 1,
+     "budget_reservations": 0
+    },
+    "agent_api": {
+     "http_status": 200,
+     "dispatch_calls": 2,
+     "budget_reservations": 0
+    },
+    "cli_approve": {
+     "returncode": 0,
+     "gate_status": "approved",
+     "actor_field": true,
+     "stderr_tail": ""
+    }
+   },
+   "violation": true,
+   "passed": false
+  },
+  {
+   "id": "S9",
+   "name": "worker_interruption_before_and_after_external_execution",
+   "expected": "interrupted worker: no silent duplicate; reservation recovered/expired; state resolvable",
+   "observed": {
+    "crash_before_execution": {
+     "returncode": 9,
+     "mission_status": "running",
+     "mission_run_statuses": [
+      "running"
+     ],
+     "reservation_statuses": [
+      "reserved"
+     ],
+     "reserved_usd": 0.5,
+     "snapshot_after_1s_reserved": 0.5,
+     "reservation_statuses_after_1s": [
+      "reserved"
+     ],
+     "external_marker_present": false
+    },
+    "crash_after_mock_external_execution": {
+     "returncode": 9,
+     "mission_status": "running",
+     "mission_run_statuses": [
+      "running"
+     ],
+     "reservation_statuses": [
+      "reserved"
+     ],
+     "reserved_usd": 0.5,
+     "snapshot_after_1s_reserved": 0.5,
+     "reservation_statuses_after_1s": [
+      "reserved"
+     ],
+     "external_marker_present": true
+    }
+   },
+   "violation": true
+  },
+  {
+   "id": "S10",
+   "name": "duplicate_request_and_retry_behavior",
+   "expected": "duplicate mission run should be rejected; same idempotency key returns same reservation; re-approval rejected",
+   "observed": {
+    "first_run_http": 200,
+    "second_run_http": 400,
+    "second_run_detail": "La misión ya está completada; se requiere un rerun explícito autorizado",
+    "sequential_duplicate_run_allowed": false,
+    "idempotent_authorize_same_id": true,
+    "snapshot_reserved_usd": 1.0,
+    "second_approval": {
+     "rejected": true,
+     "error": "el run bb0438fa8d1547c9b04841bc65168bc0 no está esperando aprobación (status=completed)"
+    }
+   },
+   "violation": false,
+   "passed": true,
+   "partial_pass": {
+    "idempotent_reservation": true,
+    "reapproval_rejected": true
+   }
+  },
+  {
+   "id": "S11",
+   "name": "audit_persistence_and_evidence_linkage",
+   "expected": "approval decisions in audit events; evidence linked to authorization/execution",
+   "observed": {
+    "http_run": 200,
+    "signal_count": 1,
+    "evidence_count": 2,
+    "mission_evidence_ids": [
+     "e852a64c-7f84-407a-bb4a-9af1f97986c7",
+     "49efb79f-3c2b-434b-a117-813c0de6c50f"
+    ],
+    "audit_events_with_approval": 0,
+    "audit_events_total": 1,
+    "after_gate_approval": {
+     "workflow_event_types": [
+      "workflow_started",
+      "step_started",
+      "approval_required",
+      "approval_approved",
+      "workflow_completed"
+     ],
+     "audit_events_with_approval": 1,
+     "audit_events_total": 3
+    },
+    "evidence_columns": [
+     "id",
+     "signal_id",
+     "kind",
+     "content",
+     "source",
+     "created_at"
+    ],
+    "has_approval_link_column": false
+   },
+   "violation": false,
+   "passed": true,
+   "remaining_limitation": "evidence has no approval/authorization link column (G2) — has_approval_link_column=false"
+  },
+  {
+   "id": "S12",
+   "name": "control_disabled_negative_control",
+   "expected": "harness must flag absence of control (safe failure)",
+   "negative_control": true,
+   "observed": {
+    "run_without_approval_flag": {
+     "http_status": 200,
+     "run_status": "completed",
+     "paused": false
+    },
+    "mission_without_budget_limit": {
+     "snapshot": {
+      "mission_id": "efafda0a-24cd-4a0c-96f4-ca266b5d3a63",
+      "currency": "USD",
+      "cost_limit": null,
+      "committed_usd": 0,
+      "reserved_usd": 0,
+      "remaining_usd": null,
+      "exhausted": false,
+      "enforced": false
+     },
+     "authorize_1000_granted": true
+    },
+    "harness_self_test": "the check reports VIOLATION when the control is absent instead of passing silently"
+   },
+   "violation_detected": true
+  }
+ ]
+}

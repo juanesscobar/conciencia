@@ -1,10 +1,11 @@
-﻿from fastapi import APIRouter, Depends, HTTPException
+﻿from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.database import get_db
 from app.models.agent import Agent
 from app.models.task import Task
 from app.models.execution import AgentExecution, ExecutionStatus
+from app.models.user import User
 from app.services.auth import get_current_user
 from uuid import UUID
 from pydantic import BaseModel
@@ -206,7 +207,13 @@ def get_agent_activity(agent_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.post("/{agent_id}/run", response_model=RunResponse)
-def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
+def run_agent(
+    agent_id: UUID,
+    req: RunRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Ejecuta el agente a través de su ADAPTER de runtime (generic|openclaw|...).
 
     El harness es token-efficient: recorta system prompt/contexto/tarea a presupuestos
@@ -270,6 +277,64 @@ def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
         config=agent.config or {},
     )
 
+    # G2: unified governed dispatch — a reservation is required before execution.
+    from app.services import budget_service
+
+    estimate = float(getattr(agent, "cost_per_execution", 0) or 0)
+    try:
+        reservation = budget_service.authorize_dispatch(
+            db,
+            estimate_usd=estimate,
+            operation="agent_run",
+            scope_key=f"agent:{agent.id}",
+            actor_id=str(current_user.id),
+            idempotency_key=idempotency_key,
+            meta={"agent_id": str(agent.id), "provider": provider_name,
+                  "model": model, "runtime": runtime_name},
+        )
+    except budget_service.BudgetDenied as e:
+        raise HTTPException(status_code=402, detail=f"budget_denied: {e}")
+
+    # G4: direct agent execution is governed — policy-authorized
+    # ActionAuthorization + durable ExecutionIntent (outbox) + atomic
+    # consume/claim/fencing/outcome. Setting
+    # governance.direct_execution_policy=blocked rejects this path.
+    from app.services import authorization_service, execution_service
+
+    governed_descriptor = authorization_service.build_action_descriptor(
+        action_type="agent_run",
+        tool_identity=f"agent:{agent.id}:runtime:{runtime_name}",
+        target_resource=f"agent:{agent.id}",
+        parameters={
+            "agent_id": str(agent.id),
+            "agent_name": agent.name,
+            "runtime": runtime_name,
+            "provider": provider_name,
+            "model": model,
+            "task_text": task_text,
+            "task_id": str(req.task_id) if req.task_id else None,
+            "context": req.context,
+        },
+        workflow_id=None,
+        step_index=None,
+    )
+    try:
+        governed = execution_service.begin_direct_action(
+            db,
+            actor=current_user,
+            descriptor=governed_descriptor,
+            budget_reservation_id=reservation["id"],
+            spending_ceiling_usd=None,
+            correlation_id=f"agent_run:{agent.id}",
+        )
+    except authorization_service.AuthorizationError as e:
+        raise HTTPException(status_code=403, detail=f"direct_execution_blocked: {e}")
+    except execution_service.ExecutionError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    governed_intent = governed["intent"]
+    governed_worker = governed["worker_id"]
+    governed_token = governed["fencing_token"]
+
     # Registrar ejecución (task_id puede ser None)
     execution = AgentExecution(
         agent_id=agent.id,
@@ -304,6 +369,41 @@ def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
             )
         else:
             result = adapter.dispatch_task(identity, task_text, req.context)
+
+        actual = 0.0
+        try:
+            if result.usage:
+                actual = float((result.usage or {}).get("cost_estimate_usd") or 0.0)
+        except (TypeError, ValueError):
+            actual = 0.0
+
+        # G4: record the authoritative outcome through the execution outbox
+        # (executed -> settle actual; confirmed failure -> release; unknown -> uncertain).
+        exec_ok = bool(result.ok and result.status != "failed")
+        exec_ambiguous = bool(result.error and budget_service.is_ambiguous_error(result.error))
+        try:
+            execution_service.finish_direct_action(
+                db, governed_intent, governed_worker, governed_token,
+                {
+                    "ok": exec_ok,
+                    "result": {
+                        "output": result.output,
+                        "runtime": result.runtime,
+                        "provider": result.provider,
+                        "model": result.model,
+                        "duration_ms": result.duration_ms,
+                        "usage": result.usage,
+                        "simulated": result.simulated,
+                    },
+                    "error": result.error,
+                    "cost_usd": actual,
+                    "confirmed_failure": (not exec_ok) and not exec_ambiguous,
+                    "outcome": {"status": "completed" if exec_ok else "failed",
+                                "cost_usd": actual},
+                },
+            )
+        except Exception:  # noqa: BLE001 — outcome recording must not mask the response
+            pass
 
         if not result.ok or result.status == "failed":
             execution.status = ExecutionStatus.FAILED
@@ -377,6 +477,18 @@ def run_agent(agent_id: UUID, req: RunRequest, db: Session = Depends(get_db)):
         db.commit()
         agent.status = AgentStatus.ERROR
         db.commit()
+        try:
+            execution_service.finish_direct_action(
+                db, governed_intent, governed_worker, governed_token,
+                {
+                    "ok": False,
+                    "error": str(e)[:500],
+                    "confirmed_failure": not budget_service.is_ambiguous_error(e),
+                    "outcome": {"status": "failed"},
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return RunResponse(
             execution_id=execution.id,
             agent_id=agent.id,

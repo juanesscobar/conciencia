@@ -60,7 +60,7 @@ def fake_dispatch(monkeypatch):
 # §12 — Approval guard: no re-ejecución de runs ya terminados
 # ---------------------------------------------------------------------------
 
-def test_aprobar_run_completado_rechazado(client, auth_headers, dev_agent, fake_dispatch):
+def test_aprobar_run_completado_rechazado(client, auth_headers, approver_headers, dev_agent, fake_dispatch):
     wf = _create_wf(client, auth_headers, [
         {"name": "gate", "approval": True},
         {"name": "fin", "task": "final", "agent_id": str(dev_agent.id)},
@@ -68,18 +68,18 @@ def test_aprobar_run_completado_rechazado(client, auth_headers, dev_agent, fake_
     run = client.post(f"/api/v1/workflows/{wf['id']}/run", headers=auth_headers).json()
     assert run["status"] == "paused"
 
-    run = client.post(f"/api/v1/workflows/runs/{run['id']}/approve", headers=auth_headers,
+    run = client.post(f"/api/v1/workflows/runs/{run['id']}/approve", headers=approver_headers,
                       json={"approved": True}).json()
     assert run["status"] == "completed"
 
     # aprobar de nuevo sobre un run COMPLETADO → error (no re-ejecuta)
-    res = client.post(f"/api/v1/workflows/runs/{run['id']}/approve", headers=auth_headers,
+    res = client.post(f"/api/v1/workflows/runs/{run['id']}/approve", headers=approver_headers,
                       json={"approved": True})
     assert res.status_code == 400
     assert "no está esperando aprobación" in res.json()["detail"]
 
 
-def test_aprobar_step_inexistente_rechazado(client, auth_headers, db, monkeypatch):
+def test_aprobar_step_inexistente_rechazado(client, auth_headers, approver_headers, db, monkeypatch):
     """La API de misión acepta step_index: un índice que no espera aprobación → 400.
 
     Usa un dispatch fake (determinista, sin credenciales/red): el preflight de
@@ -108,13 +108,13 @@ def test_aprobar_step_inexistente_rechazado(client, auth_headers, db, monkeypatc
     run = client.post(f"/api/v1/missions/{m['id']}/run", headers=auth_headers).json()
     assert run["status"] == "waiting_approval"
 
-    res = client.post(f"/api/v1/missions/{m['id']}/approve", headers=auth_headers,
+    res = client.post(f"/api/v1/missions/{m['id']}/approve", headers=approver_headers,
                       json={"step_index": 5, "approved": True})
     assert res.status_code == 400
     assert "no está esperando aprobación" in res.json()["detail"]
 
 
-def test_aprobar_mission_completada_rechazado(client, auth_headers, db, fake_dispatch):
+def test_aprobar_mission_completada_rechazado(client, auth_headers, approver_headers, db, fake_dispatch):
     """Re-aprobar una misión ya completada no debe re-ejecutar steps."""
     a = _seed_agent(db)
     res = client.post("/api/v1/missions/", headers=auth_headers, json={
@@ -126,13 +126,13 @@ def test_aprobar_mission_completada_rechazado(client, auth_headers, db, fake_dis
     assert run["status"] == "waiting_approval"
 
     # aprobar el gate (step 2 en research) → completed
-    res = client.post(f"/api/v1/missions/{m['id']}/approve", headers=auth_headers,
+    res = client.post(f"/api/v1/missions/{m['id']}/approve", headers=approver_headers,
                       json={"step_index": 2, "approved": True})
     assert res.status_code == 200, res.text
     assert res.json()["status"] == "completed"
 
     # re-aprobar → 400, sin re-ejecución
-    res = client.post(f"/api/v1/missions/{m['id']}/approve", headers=auth_headers,
+    res = client.post(f"/api/v1/missions/{m['id']}/approve", headers=approver_headers,
                       json={"step_index": 2, "approved": True})
     assert res.status_code == 400
 

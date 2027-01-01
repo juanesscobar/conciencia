@@ -16,6 +16,11 @@ from app.routers import audit as audit_router
 from app.routers import workflows as workflows_router
 from app.modules.jobscout.router import router as jobscout_router
 from app.modules.leadhunter.router import router as leadhunter_router, intake_router as leadhunter_intake_router
+from app.modules.cia.router import router as cia_router
+from app.routers.commercial import router as commercial_router
+from app.routers.tracking import router as tracking_router
+from app.routers.action_center import router as action_center_router
+from app.routers import authorizations as authorizations_router
 from app.modules.leadhunter.scheduler import start_scheduler, stop_scheduler
 from app.modules.whatsapp.router import router as whatsapp_router
 from app.modules.email.router import router as email_router
@@ -43,13 +48,14 @@ from app.services.system_logger import setup_logging
 from app.database import Base, engine
 
 from app import models  # noqa: F401  (registra todos los modelos en Base.metadata)
-from app.db_sync import sync_schema
+from app.db_bootstrap import bootstrap_schema
 
 
 def _bootstrap_schema() -> None:
     # Crea tablas faltantes automáticamente al arrancar la app.
-    Base.metadata.create_all(bind=engine)
-    sync_schema(engine, Base)
+    # Unified bootstrap shared with `conciencia setup --local` (additive, idempotent).
+    # Never drops data and never touches Alembic revisions.
+    bootstrap_schema(engine)
 
 
 @asynccontextmanager
@@ -60,10 +66,22 @@ async def lifespan(app: FastAPI):
     stop_scheduler()
 
 
+def _app_version() -> str:
+    """Package version from installed metadata (single source of truth)."""
+    try:
+        from importlib.metadata import version as _dist_version
+
+        return _dist_version("conciencia-platform")
+    except Exception:  # noqa: BLE001 - source checkout without install metadata
+        return "0.6.1"
+
+
+APP_VERSION = _app_version()
+
 app = FastAPI(
     title="Conciencia",
     description="Mission Orchestration Control Plane — open control plane for autonomous technological work",
-    version="2.0.0-alpha",
+    version=APP_VERSION,
     lifespan=lifespan,
 )
 
@@ -96,6 +114,7 @@ app.include_router(workflows_router.router)
 app.include_router(jobscout_router)
 app.include_router(leadhunter_router)
 app.include_router(leadhunter_intake_router)
+app.include_router(cia_router)
 app.include_router(whatsapp_router)
 app.include_router(email_router)
 app.include_router(mcp_router)
@@ -112,6 +131,10 @@ app.include_router(harnesses_router)
 app.include_router(signals_router)
 app.include_router(webmcp_router)
 app.include_router(economics_router)
+app.include_router(commercial_router)
+app.include_router(tracking_router)
+app.include_router(action_center_router)
+app.include_router(authorizations_router.router)
 
 
 @app.middleware("http")

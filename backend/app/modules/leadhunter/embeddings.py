@@ -25,7 +25,10 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-import numpy as np
+try:  # numpy is optional (installed with the `agents` extra)
+    import numpy as np
+except Exception:  # noqa: BLE001 - core CLI install works without numpy
+    np = None
 from sqlalchemy.orm import Session
 
 from .models import Lead
@@ -60,6 +63,8 @@ def _setting(key: str, default: str = "") -> str:
 # Config
 # ---------------------------------------------------------------------------
 def embeddings_enabled() -> bool:
+    if np is None:
+        return False
     return _setting("EMBEDDING_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
