@@ -68,13 +68,14 @@ def test_notifications_get_no_response():
     assert mcp_server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}, TestSessionFactory) is None
 
 
-def test_tools_list_exposes_ten_read_only_tools():
+def test_tools_list_exposes_read_only_tools():
     res = _call("tools/list")
     tools = res["result"]["tools"]
     names = {t["name"] for t in tools}
+    # Update 3.8 added daily_brief + device_status (both read-only) to the original ten.
     assert names == {"workspace_list", "workspace_search", "workspace_summary", "workspace_doctor",
                      "project_inventory", "runtime_status", "context_get", "mission_list",
-                     "mission_inspect", "connection_status"}
+                     "mission_inspect", "connection_status", "daily_brief", "device_status"}
     for t in tools:
         assert t["inputSchema"]["type"] == "object"
         assert t["description"]

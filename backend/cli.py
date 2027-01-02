@@ -5669,21 +5669,22 @@ def mcp_serve_http_cmd(
 def mcp_token_create_cmd(
     label: str = typer.Option("token", "--label", help="Etiqueta para identificar el token"),
     tools: str = typer.Option("", "--tools", help="Lista separada por comas (por defecto: todas las read-only)"),
+    kind: str = typer.Option("mcp", "--kind", help="Tipo de token: mcp (herramientas) o hub (solo dashboard)"),
     json_out: bool = typer.Option(False, "--json"),
 ):
-    """Crea un token individual con alcance por herramienta. El valor se muestra UNA sola vez."""
+    """Crea un token individual (mcp con alcance por herramienta, o hub para el dashboard). Valor visible UNA vez."""
     from app.services import mcp_http
 
     scope = [t.strip() for t in tools.split(",") if t.strip()] or None
     try:
-        row = mcp_http.create_token(label, scope)
+        row = mcp_http.create_token(label, scope, kind=kind)
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
     if json_out:
         _json(row)
         return
-    console.print(f"[OK] token {row['id']} ({row['label']}) tools={','.join(row['tools'])}")
+    console.print(f"[OK] token {row['id']} ({row['label']}) kind={row.get('kind', 'mcp')} tools={','.join(row['tools']) or '-'}")
     console.print(f"     valor (solo se muestra ahora): {row['token']}")
 
 
@@ -5701,7 +5702,7 @@ def mcp_token_list_cmd(json_out: bool = typer.Option(False, "--json")):
         return
     for row in rows:
         state = "revoked" if row.get("revoked_at") else "active"
-        console.print(f"{row['id']} {row['label']:<20} {state:<8} tools={','.join(row.get('tools') or [])}")
+        console.print(f"{row['id']} {row['label']:<20} kind={str(row.get('kind') or 'mcp'):<4} {state:<8} tools={','.join(row.get('tools') or []) or '-'}")
 
 
 @mcp_app.command("token-revoke")

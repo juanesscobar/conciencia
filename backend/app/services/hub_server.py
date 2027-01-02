@@ -82,8 +82,9 @@ def make_handler(session_factory: Callable[[], Any], *, token_check: Optional[Ca
     hosts = {h.lower() for h in (allowed_hosts or mcp_http._default_allowed_hosts(host, port))}
 
     def _default_check(raw: str) -> bool:
-        ident = mcp_http.authenticate(raw)
-        return bool(ident and ident.get("tools"))
+        # Hub permissions are separate from MCP tool permissions: requires a token of kind "hub".
+        ident = mcp_http.authenticate(raw, kind="hub")
+        return bool(ident)
 
     check = token_check or _default_check
 

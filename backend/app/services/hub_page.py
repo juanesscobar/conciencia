@@ -93,6 +93,7 @@ body.essencial .op-only{display:none}
  <span class="badge" id="syncBadge">sync —</span>
  <span class="badge" id="backupBadge">backup —</span>
  <button class="kbtn" id="kbtn" aria-label="Search"><span data-i18n="search">Buscar</span><kbd>Ctrl K</kbd></button>
+ <button class="icon-btn" id="logoutBtn" aria-label="Logout" data-i18n="logout">Salir</button>
  <select id="lang" aria-label="Language"><option value="es">ES</option><option value="en">EN</option><option value="pt">PT</option></select>
  <button class="icon-btn" id="modeBtn" aria-label="Mode">Essential</button>
  <button class="icon-btn" id="themeBtn" aria-label="Theme">◐</button>
@@ -126,19 +127,19 @@ const I18N = {
   continuity:"Continuidad",quick:"Acciones rápidas",diagnostics:"Diagnósticos",activity:"Actividad reciente",missions:"Misiones",deliverables:"Entregables",
   workspaces:"Workspaces",vault:"Context Vault",devices:"Dispositivos",scheduler:"Scheduler",backup:"Backup & Recovery",security:"Security & Activity",
   empty:"sin datos todavía",planned:"Planeadas",completed:"Completadas",audits:"Auditorías recientes",recs:"Recomendaciones",connections:"Conexiones",
-  none_token:"Ingresá un token para ver el Hub.",operator:"Operator",essential:"Essential"},
+  none_token:"Ingresá un token para ver el Hub.",operator:"Operator",essential:"Essential",logout:"Salir",logout_ok:"Sesión cerrada",net_error:"Sin conexión con el Hub",unauth:"token inválido o revocado"},
  en:{search:"Search",login_title:"Connect to the Workspace Hub",login_sub:"Enter a staging (or local) token. Stored only in this browser.",connect:"Connect",
   home:"Home",workspace:"Workspace",context:"Context",intelligence:"Intelligence",mission:"Mission Control",connect:"Connect",
   continuity:"Continuity",quick:"Quick actions",diagnostics:"Diagnostics",activity:"Recent activity",missions:"Missions",deliverables:"Deliverables",
   workspaces:"Workspaces",vault:"Context Vault",devices:"Devices",scheduler:"Scheduler",backup:"Backup & Recovery",security:"Security & Activity",
   empty:"no data yet",planned:"Planned",completed:"Completed",audits:"Recent audits",recs:"Recommendations",connections:"Connections",
-  none_token:"Enter a token to view the Hub.",operator:"Operator",essential:"Essential"},
+  none_token:"Enter a token to view the Hub.",operator:"Operator",essential:"Essential",logout:"Sign out",logout_ok:"Signed out",net_error:"Cannot reach the Hub",unauth:"invalid or revoked token"},
  pt:{search:"Buscar",login_title:"Conectar ao Workspace Hub",login_sub:"Informe um token de staging (ou local). Salvo apenas neste navegador.",connect:"Conectar",
   home:"Home",workspace:"Workspace",context:"Context",intelligence:"Intelligence",mission:"Mission Control",connect:"Connect",
   continuity:"Continuidade",quick:"Ações rápidas",diagnostics:"Diagnósticos",activity:"Atividade recente",missions:"Missões",deliverables:"Entregáveis",
   workspaces:"Workspaces",vault:"Context Vault",devices:"Dispositivos",scheduler:"Scheduler",backup:"Backup & Recovery",security:"Security & Activity",
   empty:"sem dados ainda",planned:"Planejadas",completed:"Concluídas",audits:"Auditorias recentes",recs:"Recomendações",connections:"Conexões",
-  none_token:"Informe um token para ver o Hub.",operator:"Operator",essential:"Essential"}
+  none_token:"Informe um token para ver o Hub.",operator:"Operator",essential:"Essential",logout:"Sair",logout_ok:"Sessão encerrada",net_error:"Sem conexão com o Hub",unauth:"token inválido ou revogado"}
 };
 const VIEWS = ["home","workspace","context","intelligence","mission","connect"];
 const LIVE = ["local","local-only","loopback","ok","completed","ready","healthy","active"];
@@ -146,9 +147,9 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const t = (k) => (I18N[localStorage.getItem("hub_lang") || "es"] || I18N.es)[k] || k;
 let DATA = null, state = { view: "home", mode: localStorage.getItem("hub_mode") || "essencial" };
-try { const u = new URL(location.href); if (u.searchParams.get("demo")) localStorage.setItem("hub_token","demo"); } catch(e){}
 
-function tok(){ return localStorage.getItem("hub_token") || ""; }
+
+function tok(){ return sessionStorage.getItem("hub_token") || ""; }
 function toast(msg){ const el=$("toast"); el.textContent=msg; el.style.display="block"; setTimeout(()=>el.style.display="none", 2200); }
 function pill(v){ const s=String(v??"");
   if(!s) return '<span class="pill">—</span>';
@@ -244,8 +245,10 @@ function filterPalette(q){
 function applyLang(){ document.documentElement.lang = localStorage.getItem("hub_lang")||"es"; }
 function applyMode(){ document.body.className = state.mode; $("modeBtn").textContent = state.mode==="operator"? t("operator"): t("essential"); }
 async function api(path){
-  const r = await fetch(path, {headers:{"Authorization":"Bearer "+tok()}});
-  if(r.status===401){ $("loginErr").textContent="401"; return null; }
+  let r;
+  try { r = await fetch(path, {headers:{"Authorization":"Bearer "+tok()}}); }
+  catch(e){ toast(t("net_error")); return null; }
+  if(r.status===401){ $("loginErr").textContent="401 · "+t("unauth"); return null; }
   if(!r.ok){ toast("error "+r.status); return null; }
   return r.json();
 }
@@ -265,7 +268,8 @@ document.addEventListener("DOMContentLoaded", ()=>{
   $("kbtn").addEventListener("click", openPalette);
   $("palette").addEventListener("click", (e)=>{ if(e.target.id==="palette") closePalette(); });
   $("pinput").addEventListener("input", (e)=>filterPalette(e.target.value));
-  $("loginBtn").addEventListener("click", ()=>{ localStorage.setItem("hub_token", $("token").value.trim()); load(); });
+  $("loginBtn").addEventListener("click", ()=>{ sessionStorage.setItem("hub_token", $("token").value.trim()); load(); });
+  $("logoutBtn").addEventListener("click", ()=>{ sessionStorage.removeItem("hub_token"); DATA=null; $("app").style.display="none"; $("login").style.display="block"; $("token").value=""; toast(t("logout_ok")); });
   document.addEventListener("keydown", (e)=>{
     if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="k"){ e.preventDefault(); openPalette(); }
     else if(e.key==="Escape"){ closePalette(); }

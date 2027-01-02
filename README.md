@@ -162,6 +162,22 @@ Roots are explicit and revocable (`workspace remove`), secret-like files (`.env*
 dependency/build directories are never indexed, and discovery never executes project code.
 Design and evidence: `docs/workspace/` (capability matrix, gap analysis, ADRs, roadmap P1-P4).
 
+
+### E. Workspace Hub (local dashboard, no Node.js)
+
+```powershell
+conciencia hub                                       # read-only dashboard on http://127.0.0.1:8791/
+conciencia mcp token-create --label hub --kind hub   # token for the Hub (printed once)
+```
+
+The Hub is a single-file page served by the Python process itself — no frontend build, no account, no API
+keys, no outbound network. Views: **Home · Workspace · Context · Intelligence · Mission Control · Connect**,
+with `Ctrl+K` search, light/dark themes, `es/en/pt` and Essential / Operator modes. It is read-only, binds
+to loopback and keeps the token in `sessionStorage` only (Sign out clears it). Hub tokens (`--kind hub`) are
+separate from MCP tokens (`--kind mcp`). Screenshots: `docs/product/screenshots/`.
+Connected workspace (device enrollment, sync push/pull, OAuth) is in progress and is never faked: the Hub
+shows `remote: not_available` until a staging/Control Plane endpoint actually exists.
+
 **Complete walkthrough** (web UI, CLI and API): [📖 docs/USAGE.md](docs/USAGE.md)
 
 ---

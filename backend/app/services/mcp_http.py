@@ -111,19 +111,29 @@ def _write_store(rows: list[dict]) -> None:
         pass
 
 
-def create_token(label: str, tools: Optional[list[str]] = None) -> dict:
-    """Create an individual token with a tool scope. Raw value returned ONCE."""
-    scope = [t for t in (tools or list(READ_ONLY_TOOLS)) if t in READ_ONLY_TOOLS]
-    if not scope:
-        raise ValueError("scope vacio: ninguna herramienta valida")
+TOKEN_KINDS = ("mcp", "hub")
+
+
+def create_token(label: str, tools: Optional[list[str]] = None, kind: str = "mcp") -> dict:
+    """Create an individual token. kind='mcp' carries a tool scope; kind='hub' only opens the Hub."""
+    kind = (kind or "mcp").strip().lower()
+    if kind not in TOKEN_KINDS:
+        raise ValueError(f"kind invalido: {kind} (validos: {', '.join(TOKEN_KINDS)})")
+    if kind == "hub":
+        scope: list[str] = []
+    else:
+        scope = [t for t in (tools or list(READ_ONLY_TOOLS)) if t in READ_ONLY_TOOLS]
+        if not scope:
+            raise ValueError("scope vacio: ninguna herramienta valida")
     raw = secrets.token_urlsafe(32)
     row = {"id": "mt-" + secrets.token_hex(4), "label": (label or "token")[:60],
-           "token_sha256": _hash_token(raw), "tools": scope,
+           "token_sha256": _hash_token(raw), "tools": scope, "kind": kind,
            "created_at": _now(), "revoked_at": None}
     rows = _read_store()
     rows.append(row)
     _write_store(rows)
-    return {"id": row["id"], "label": row["label"], "tools": scope, "token": raw, "created_at": row["created_at"]}
+    return {"id": row["id"], "label": row["label"], "tools": scope, "kind": kind,
+            "token": raw, "created_at": row["created_at"]}
 
 
 def list_tokens() -> list[dict]:
@@ -145,22 +155,30 @@ def revoke_token(ref: str) -> dict:
     return {k: v for k, v in hit.items() if k != "token_sha256"}
 
 
-def authenticate(raw: str) -> Optional[dict]:
-    """Resolve a bearer value to {'label', 'tools'}. Legacy token gets all READ_ONLY_TOOLS."""
+def authenticate(raw: str, kind: Optional[str] = None) -> Optional[dict]:
+    """Resolve a bearer value to {'label', 'tools', 'kind'}. Legacy gateway token is MCP-only.
+
+    When `kind` is given, only tokens of that kind are accepted (Hub and MCP permissions are separate).
+    """
     if not raw:
         return None
     legacy = load_token(create=False)
     if legacy and hmac.compare_digest(raw, legacy):
+        if kind not in (None, "mcp"):
+            return None
         env = os.getenv(TOKEN_ENV)
         label = "env" if (env and hmac.compare_digest(raw, env.strip())) else "gateway-file"
-        return {"id": "legacy", "label": label, "tools": list(READ_ONLY_TOOLS)}
+        return {"id": "legacy", "label": label, "tools": list(READ_ONLY_TOOLS), "kind": "mcp"}
     digest = _hash_token(raw)
     for row in _read_store():
         if row.get("revoked_at"):
             continue
         if hmac.compare_digest(str(row.get("token_sha256") or ""), digest):
+            row_kind = str(row.get("kind") or "mcp")
+            if kind is not None and row_kind != kind:
+                return None
             scope = [t for t in (row.get("tools") or []) if t in READ_ONLY_TOOLS]
-            return {"id": row.get("id"), "label": row.get("label"), "tools": scope}
+            return {"id": row.get("id"), "label": row.get("label"), "tools": scope, "kind": row_kind}
     return None
 
 
@@ -290,7 +308,8 @@ def make_handler(session_factory: Callable[[], Any], token: Optional[str] = None
             raw = header[7:].strip()
             if token and hmac.compare_digest(raw, token):
                 return {"id": "inline", "label": "inline", "tools": list(READ_ONLY_TOOLS)}
-            return authenticate(raw)
+            # MCP permissions are separate from Hub permissions: only kind="mcp" tokens are accepted here.
+            return authenticate(raw, kind="mcp")
 
         def do_POST(self):  # noqa: N802
             started = time.monotonic()
