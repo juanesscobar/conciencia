@@ -5274,7 +5274,17 @@ def home_cmd(json_out: bool = typer.Option(False, "--json")):
         console.print(Panel.fit(header, title="conciencia home"))
         dev_txt = ((dev.get("name", "device") + " " + (dev.get("fingerprint") or "")[:8]) if dev
                    else "none (conciencia connect devices)")
-        console.print(f"[bold]Device[/bold] {dev_txt}  |  Connect remote: {conn.get('remote', 'not_available')}")
+        devices_count = brief.get("devices_count", 0)
+        console.print(f"[bold]Device[/bold] {dev_txt} (devices={devices_count})  |  Connect remote: {conn.get('remote', 'not_available')}")
+        backups = brief.get("backups") or {}
+        latest_b = backups.get("latest") or {}
+        if latest_b:
+            console.print(f"[bold]Backup[/bold] count={backups.get('count')} latest={latest_b.get('id')} "
+                          f"at={latest_b.get('created_at')} encrypted={latest_b.get('encrypted')} portable={latest_b.get('portable')}")
+        else:
+            console.print("[bold]Backup[/bold] none (conciencia backup create --portable)")
+        sync = brief.get("sync") or {}
+        console.print(f"[bold]Sync[/bold] state={sync.get('state')} last={sync.get('last_sync_at') or '-'} remote={sync.get('remote') or '-'}")
         cur = brief.get("current_project") or {}
         console.print(f"[bold]Current project[/bold] {cur.get('name', '-')}")
         policies = conn.get("policies") or []
@@ -5653,6 +5663,78 @@ def mcp_serve_http_cmd(
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
     raise typer.Exit(code)
+
+
+@mcp_app.command("token-create")
+def mcp_token_create_cmd(
+    label: str = typer.Option("token", "--label", help="Etiqueta para identificar el token"),
+    tools: str = typer.Option("", "--tools", help="Lista separada por comas (por defecto: todas las read-only)"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Crea un token individual con alcance por herramienta. El valor se muestra UNA sola vez."""
+    from app.services import mcp_http
+
+    scope = [t.strip() for t in tools.split(",") if t.strip()] or None
+    try:
+        row = mcp_http.create_token(label, scope)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(row)
+        return
+    console.print(f"[OK] token {row['id']} ({row['label']}) tools={','.join(row['tools'])}")
+    console.print(f"     valor (solo se muestra ahora): {row['token']}")
+
+
+@mcp_app.command("token-list")
+def mcp_token_list_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Lista tokens MCP (sin hashes ni valores)."""
+    from app.services import mcp_http
+
+    rows = mcp_http.list_tokens()
+    if json_out:
+        _json(rows)
+        return
+    if not rows:
+        console.print("Sin tokens individuales (el token legacy del gateway sigue disponible).", style="yellow")
+        return
+    for row in rows:
+        state = "revoked" if row.get("revoked_at") else "active"
+        console.print(f"{row['id']} {row['label']:<20} {state:<8} tools={','.join(row.get('tools') or [])}")
+
+
+@mcp_app.command("token-revoke")
+def mcp_token_revoke_cmd(ref: str = typer.Argument(..., help="id del token o etiqueta")):
+    """Revoca un token individual (invalida el acceso de inmediato)."""
+    from app.services import mcp_http
+
+    try:
+        row = mcp_http.revoke_token(ref)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    console.print(f"[OK] token {row['id']} revocado en {row.get('revoked_at')}")
+
+
+@mcp_app.command("audit")
+def mcp_audit_cmd(
+    limit: int = typer.Option(50, "--limit"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Ultimas llamadas al gateway MCP HTTP (token, herramienta, estado, duracion)."""
+    from app.services import mcp_http
+
+    rows = mcp_http.audit_log(limit=limit)
+    if json_out:
+        _json(rows)
+        return
+    if not rows:
+        console.print("Sin registros de auditoria MCP.", style="yellow")
+        return
+    for row in rows[-limit:]:
+        console.print(f"{row.get('ts')} {row.get('token')} {row.get('tool') or '-':<18} "
+                      f"status={row.get('status')} {row.get('duration_ms')}ms")
 
 
 @workspace_app.command("onboard")

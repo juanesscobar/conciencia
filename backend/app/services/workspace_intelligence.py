@@ -230,6 +230,40 @@ def _recent_audits(db: Session, limit: int = 5) -> list[dict]:
              "created_at": m.created_at.strftime("%Y-%m-%dT%H:%M:%SZ") if m.created_at else None} for m in rows]
 
 
+def _backup_summary() -> dict:
+    """Latest local backup (id, age, encrypted/portable) — never exposes paths or hashes."""
+    try:
+        from app.services import backup_service
+
+        rows = backup_service.list_backups()
+    except Exception:  # noqa: BLE001
+        rows = []
+    if not rows:
+        return {"count": 0, "latest": None}
+    latest = rows[0]
+    return {"count": len(rows), "latest": {"id": latest.get("id"), "created_at": latest.get("created_at"),
+                                           "encrypted": bool(latest.get("encrypted")),
+                                           "portable": bool(latest.get("portable"))}}
+
+
+def _sync_summary() -> dict:
+    """Last sync state written by sync push/pull (absent file = never synced)."""
+    import json as _json
+    import os as _os
+    from pathlib import Path as _Path
+
+    home = _Path(_os.getenv("CONCIENCIA_HOME") or (_Path.home() / ".conciencia"))
+    path = home / "sync_state.json"
+    if not path.is_file():
+        return {"state": "never", "last_sync_at": None, "remote": None}
+    try:
+        data = _json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {"state": "unknown", "last_sync_at": None, "remote": None}
+    return {"state": data.get("state") or "idle", "last_sync_at": data.get("last_sync_at"),
+            "remote": data.get("remote"), "pushed": data.get("pushed"), "pulled": data.get("pulled")}
+
+
 def daily_brief(db: Session, cwd: Optional[str] = None) -> dict:
     """Daily workspace intelligence brief: deterministic, reusable by CLI, MCP and future Hub."""
     from app.services import device_identity, scheduler_service, workspace_service
@@ -272,6 +306,9 @@ def daily_brief(db: Session, cwd: Optional[str] = None) -> dict:
         "missions_completed": home.get("missions_completed", [])[:5],
         "recent_audits": _recent_audits(db),
         "recent_deliverables": _recent_deliverables(db),
+        "backups": _backup_summary(),
+        "sync": _sync_summary(),
+        "devices_count": len(devices),
         "runtimes": (execution_overview(db) or {}).get("overall"),
         "connect": {"device": devices[0] if devices else None, "remote": "not_available",
                     "policies": [{"label": r["label"], "policy": r.get("policy")} for r in roots]},

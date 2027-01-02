@@ -1,25 +1,35 @@
-"""Local backup + verified restore of the Conciencia SQLite DB (Update 3.8).
+"""Local backup + verified restore of the Conciencia SQLite DB (Updates 3.7 - 3.9).
 
+Security properties (Update 3.9):
 - atomic, uniquely named backups (tmp file + os.replace)
-- portable mode: strips secret settings, device identity, scrubs secret-looking text in ALL tables,
-  pauses schedules; restore of a portable backup also disables schedules/authorizations/reservations/intents
-- include_reports: reports are copied into the backup (bundled + encrypted together when a passphrase is given)
-- encryption: Fernet (AES) over tar.gz bundle (db + reports) with PBKDF2-HMAC-SHA256 derived key
-- verify: sha256 + integrity_check + core tables (works on encrypted bundles with passphrase)
-- restore: verification-first + automatic safety backup; encrypted bundles restore db AND reports (hash-verified)
+- portable mode: strips secret settings + device identity, scrubs secret-looking text in ALL tables,
+  disables active state, and then compacts (secure_delete + VACUUM) so deleted bytes do not linger
+- include_reports: reports are bundled with the DB (encrypted together when a passphrase is given);
+  names are validated strictly and each report hash is verified on verify AND on restore
+- encryption: Fernet (AES) over tar.gz bundle with PBKDF2-HMAC-SHA256 derived key
+- manifest integrity: HMAC-SHA256 over the metadata (key from passphrase for encrypted backups,
+  local 0600 key file for plain ones) -> tampering with the manifest is detected
+- restore: verification-first, exclusive lock (concurrent restores refused), safety backup
+  (encrypted when the restored bundle is encrypted), applied to a temp DB and swapped atomically
+  (interruption/partial failure leaves the live DB intact), and active state (schedules,
+  authorizations, budget reservations, execution intents) is always disabled after restore.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
+import hmac
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tarfile
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -28,6 +38,10 @@ from app.paths import conciencia_home, resolve_database_url, sqlite_path_from_ur
 
 SECRET_WORDS = ("password", "passwd", "secret", "token", "api_key", "apikey", "api-key",
                 "private_key", "credential", "authorization", "bearer")
+
+MAX_REPORT_FILES = 500
+MAX_REPORT_BYTES = 50 * 1024 * 1024
+REPORT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(?:json|csv|md|txt)$")
 
 
 def _db_path() -> Path:
@@ -56,6 +70,15 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _safe_report_name(name: str) -> bool:
+    """Strict allowlist for report file names (no separators, no traversal, no empty)."""
+    if not isinstance(name, str) or not name:
+        return False
+    if "/" in name or "\\" in name or ".." in name or "\x00" in name:
+        return False
+    return bool(REPORT_NAME_RE.match(name))
+
+
 def _counts(db_file: Path) -> dict:
     con = sqlite3.connect("file:" + db_file.as_posix() + "?mode=ro", uri=True)
     try:
@@ -69,13 +92,21 @@ def _counts(db_file: Path) -> dict:
         con.close()
 
 
+def _stem_taken(bdir: Path, stem: str) -> bool:
+    """True if any artifact of this backup id exists (db, encrypted bundle, metadata or reports dir)."""
+    return any((bdir / name).exists() for name in (
+        stem + ".db", stem + ".bundle.enc", stem + ".json", stem + "-reports",
+    ))
+
+
 def _unique_target(bdir: Path, stamp: str, suffix: str = ".db") -> Path:
-    target = bdir / ("backup-" + stamp + suffix)
+    """Unique backup id across ALL artifact kinds (encrypted backups have no .db file)."""
+    stem = "backup-" + stamp
     n = 1
-    while target.exists():
+    while _stem_taken(bdir, stem):
         n += 1
-        target = bdir / ("backup-" + stamp + "-" + str(n) + suffix)
-    return target
+        stem = "backup-" + stamp + "-" + str(n)
+    return bdir / (stem + suffix)
 
 
 def _fernet(passphrase: str, salt: bytes):
@@ -93,6 +124,52 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+# ---------------------------------------------------------------------------
+# manifest integrity (authenticated metadata)
+# ---------------------------------------------------------------------------
+
+def _manifest_key(meta: dict, passphrase: Optional[str]) -> bytes:
+    if meta.get("encrypted") and passphrase:
+        salt = bytes.fromhex(meta.get("salt") or "")
+        return hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"),
+                                   salt + b"|manifest", 50_000, dklen=32)
+    keyfile = conciencia_home() / "backup_manifest.key"
+    if not keyfile.is_file():
+        keyfile.parent.mkdir(parents=True, exist_ok=True)
+        keyfile.write_bytes(os.urandom(32))
+        try:
+            os.chmod(keyfile, 0o600)
+        except OSError:
+            pass
+    return keyfile.read_bytes()
+
+
+def _canonical_meta(meta: dict) -> bytes:
+    body = {k: v for k, v in meta.items() if k != "manifest_hmac"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+
+
+def _sign_manifest(meta: dict, passphrase: Optional[str]) -> None:
+    key = _manifest_key(meta, passphrase)
+    meta["manifest_hmac"] = hmac.new(key, _canonical_meta(meta), hashlib.sha256).hexdigest()
+
+
+def check_manifest(meta: dict, passphrase: Optional[str] = None) -> bool:
+    sig = str(meta.get("manifest_hmac") or "")
+    if not sig:
+        return False
+    try:
+        key = _manifest_key(meta, passphrase)
+    except Exception:  # noqa: BLE001
+        return False
+    expected = hmac.new(key, _canonical_meta(meta), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected)
+
+
+# ---------------------------------------------------------------------------
+# portable hardening
+# ---------------------------------------------------------------------------
+
 def _scrub_text(db_file: Path) -> int:
     """Redact secret-looking substrings from every TEXT column of every table (portable safety)."""
     try:
@@ -102,6 +179,7 @@ def _scrub_text(db_file: Path) -> int:
     con = sqlite3.connect(str(db_file))
     changed = 0
     try:
+        con.execute("pragma secure_delete = on")
         tables = [r[0] for r in con.execute("select name from sqlite_master where type='table'").fetchall()]
         for t in tables:
             if t.startswith("sqlite_"):
@@ -129,10 +207,11 @@ def _scrub_text(db_file: Path) -> int:
 
 
 def _disable_active_state(db_file: Path) -> dict:
-    """Disable schedules/authorizations/reservations/intents (used for portable backups & restores)."""
+    """Disable schedules/authorizations/reservations/intents (portable backups AND every restore)."""
     changed: dict = {}
     con = sqlite3.connect(str(db_file))
     try:
+        con.execute("pragma secure_delete = on")
         tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
         if "schedules" in tables:
             cur = con.execute("update schedules set paused = 1, enabled = 0")
@@ -155,6 +234,21 @@ def _disable_active_state(db_file: Path) -> dict:
     finally:
         con.close()
     return changed
+
+
+def _compact(db_file: Path) -> None:
+    """Secure compaction: rewrite the file so deleted/redacted bytes are not recoverable."""
+    con = sqlite3.connect(str(db_file))
+    try:
+        con.execute("pragma secure_delete = on")
+        try:
+            con.execute("pragma wal_checkpoint(TRUNCATE)")
+        except Exception:  # noqa: BLE001
+            pass
+        con.execute("vacuum")
+        con.commit()
+    finally:
+        con.close()
 
 
 def _bundle_bytes(db_file: Path, reports: list[Path]) -> bytes:
@@ -192,6 +286,7 @@ def create_backup(db_path: Optional[str] = None, *, include_reports: bool = Fals
         con = sqlite3.connect(str(target))
         stripped = {}
         try:
+            con.execute("pragma secure_delete = on")
             tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
             if "settings" in tables:
                 keys = [r[0] for r in con.execute("select key from settings").fetchall()]
@@ -207,17 +302,30 @@ def create_backup(db_path: Optional[str] = None, *, include_reports: bool = Fals
             con.close()
         stripped["text_values_redacted"] = _scrub_text(target)
         stripped.update(_disable_active_state(target))
+        _compact(target)  # deleted/redacted bytes are not recoverable from the file
+        stripped["compacted"] = True
         meta["stripped"] = stripped
 
     report_files: list[Path] = []
     if include_reports:
         rdir = _reports_dir()
-        report_files = sorted(rdir.glob("*.json")) if rdir.is_dir() else []
+        candidates = sorted(rdir.glob("*.json")) if rdir.is_dir() else []
         copied = []
-        for f in report_files:
+        dropped = 0
+        total_bytes = 0
+        for f in candidates:
+            if len(copied) >= MAX_REPORT_FILES or not _safe_report_name(f.name) or not f.is_file():
+                dropped += 1
+                continue
+            size = f.stat().st_size
+            if size > MAX_REPORT_BYTES or total_bytes + size > MAX_REPORT_BYTES:
+                dropped += 1
+                continue
             data = f.read_bytes()
-            copied.append({"file": f.name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
-        meta["reports"] = {"count": len(copied), "files": copied[:200]}
+            total_bytes += size
+            copied.append({"file": f.name, "sha256": hashlib.sha256(data).hexdigest(), "size": size})
+            report_files.append(f)
+        meta["reports"] = {"count": len(copied), "files": copied, "dropped": dropped}
 
     try:
         if passphrase:
@@ -253,6 +361,7 @@ def create_backup(db_path: Optional[str] = None, *, include_reports: bool = Fals
         raise
 
     meta.update({"sha256": _sha256(final), "size_bytes": final.stat().st_size, "source_db": str(src_path)})
+    _sign_manifest(meta, passphrase)
     (bdir / (meta["id"] + ".json")).write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return meta
 
@@ -277,7 +386,7 @@ def _find(ref: str) -> dict:
 
 
 def _extract(b: dict, passphrase: Optional[str]):
-    """Return (db_path, cleanup_path_or_None, reports: {name: bytes})."""
+    """Return (db_path, cleanup_path_or_None, reports: {name: bytes}, rejected: int)."""
     path = backups_dir() / b["file"]
     if b.get("encrypted"):
         if not passphrase:
@@ -289,16 +398,27 @@ def _extract(b: dict, passphrase: Optional[str]):
             raise ValueError("invalid passphrase or corrupted encrypted backup") from exc
         tmpdir = Path(tempfile.mkdtemp(prefix="conciencia-restore-"))
         reports: dict[str, bytes] = {}
+        rejected = 0
         try:
             with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
                 for member in tf.getmembers():
+                    name = member.name
                     if not member.isfile():
                         continue
-                    name = member.name.lstrip("./")
-                    if name == "db.sqlite":
+                    if name.startswith("/") or "\\" in name or ".." in name.split("/"):
+                        rejected += 1
+                        continue
+                    clean = name[2:] if name.startswith("./") else name
+                    if clean == "db.sqlite":
                         (tmpdir / "db.sqlite").write_bytes(tf.extractfile(member).read())
-                    elif name.startswith("reports/") and "/" not in name[len("reports/"):]:
-                        reports[name[len("reports/"):]] = tf.extractfile(member).read()
+                    elif clean.startswith("reports/"):
+                        report_name = clean[len("reports/"):]
+                        if not _safe_report_name(report_name):
+                            rejected += 1
+                            continue
+                        reports[report_name] = tf.extractfile(member).read()
+                    else:
+                        rejected += 1
         except Exception as exc:  # noqa: BLE001
             shutil.rmtree(tmpdir, ignore_errors=True)
             raise ValueError("encrypted bundle is corrupted") from exc
@@ -306,8 +426,29 @@ def _extract(b: dict, passphrase: Optional[str]):
         if not db_file.is_file():
             shutil.rmtree(tmpdir, ignore_errors=True)
             raise ValueError("encrypted bundle has no database")
-        return db_file, tmpdir, reports
-    return path, None, {}
+        return db_file, tmpdir, reports, rejected
+    return path, None, {}, 0
+
+
+def _check_declared_reports(b: dict, reports: dict[str, bytes], unencrypted_dir: Optional[Path]) -> dict:
+    declared = {str(f.get("file")): str(f.get("sha256")) for f in (b.get("reports") or {}).get("files", [])}
+    out: dict = {"checked": 0, "mismatched": 0, "missing": 0, "unsafe_names": 0}
+    for name, sha in declared.items():
+        if not _safe_report_name(name):
+            out["unsafe_names"] += 1
+            continue
+        out["checked"] += 1
+        if reports and name in reports:
+            actual: Optional[str] = hashlib.sha256(reports[name]).hexdigest()
+        elif unencrypted_dir and (unencrypted_dir / name).is_file():
+            actual = _sha256(unencrypted_dir / name)
+        else:
+            out["missing"] += 1
+            continue
+        if actual != sha:
+            out["mismatched"] += 1
+    out["ok"] = (out["mismatched"] == 0 and out["missing"] == 0 and out["unsafe_names"] == 0)
+    return out
 
 
 def verify_backup(ref: str, *, passphrase: Optional[str] = None) -> dict:
@@ -317,9 +458,10 @@ def verify_backup(ref: str, *, passphrase: Optional[str] = None) -> dict:
     if not checks["file_exists"]:
         return {"ok": False, "backup": b.get("id"), "checks": checks}
     checks["sha256_matches"] = (_sha256(path) == b.get("sha256"))
+    checks["manifest_hmac"] = check_manifest(b, passphrase if b.get("encrypted") else None)
     cleanup = None
     try:
-        db_file, cleanup, reports = _extract(b, passphrase)
+        db_file, cleanup, reports, _rejected = _extract(b, passphrase)
         con = sqlite3.connect("file:" + db_file.as_posix() + "?mode=ro", uri=True)
         try:
             integrity = con.execute("pragma integrity_check").fetchone()[0]
@@ -328,11 +470,11 @@ def verify_backup(ref: str, *, passphrase: Optional[str] = None) -> dict:
             con.close()
         checks["integrity"] = (integrity == "ok")
         checks["core_tables_present"] = {"workspace_roots", "settings", "missions"}.issubset(tables)
-        declared = {f["file"]: f["sha256"] for f in (b.get("reports") or {}).get("files", [])}
-        if declared:
-            ok_hashes = all(name in reports and hashlib.sha256(reports[name]).hexdigest() == sha
-                            for name, sha in declared.items())
-            checks["reports_hashes_match"] = ok_hashes
+        if (b.get("reports") or {}).get("files"):
+            rep_dir = backups_dir() / b["reports"]["dir"] if b["reports"].get("dir") else None
+            rep_check = _check_declared_reports(b, reports, rep_dir)
+            checks["reports_hashes_match"] = bool(rep_check["ok"])
+            checks["reports_detail"] = rep_check
     except Exception as exc:  # noqa: BLE001
         checks["integrity"] = False
         checks["error"] = type(exc).__name__ + ": " + str(exc)[:120]
@@ -349,9 +491,47 @@ def restore_preview(ref: str, *, passphrase: Optional[str] = None) -> dict:
     return {"backup": b, "target_db": str(target),
             "current_counts": _counts(target) if target.is_file() else {},
             "backup_counts": b.get("counts", {}), "encrypted": bool(b.get("encrypted")),
+            "manifest_hmac_present": bool(b.get("manifest_hmac")),
             "reports": (b.get("reports") or {}).get("count", 0),
-            "will_disable_active_state": bool(b.get("portable")),
+            "will_disable_active_state": True,
             "requires_confirmation": True, "applied": False}
+
+
+@contextlib.contextmanager
+def _restore_lock(bdir: Path):
+    """Exclusive lock so two restores cannot run concurrently; stale locks (>15 min) are reclaimed."""
+    lock = bdir / "restore.lock"
+    fd = None
+    for _attempt in range(2):
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except OSError:
+                age = 0
+            if age > 900:
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
+                continue
+            raise ValueError("another restore is in progress (restore.lock present)")
+    if fd is None:
+        raise ValueError("could not acquire restore lock")
+    try:
+        yield lock
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            lock.unlink()
+        except OSError:
+            pass
 
 
 def restore_apply(ref: str, *, passphrase: Optional[str] = None) -> dict:
@@ -360,40 +540,70 @@ def restore_apply(ref: str, *, passphrase: Optional[str] = None) -> dict:
     if not ver["ok"]:
         raise ValueError("backup verification failed; refusing to restore")
     target = _db_path()
-    safety = create_backup(db_path=str(target)) if target.is_file() else None
-    db_file, cleanup, reports = _extract(b, passphrase)
-    restored_reports = []
-    post = {}
-    try:
-        src = sqlite3.connect(str(db_file))
-        dst = sqlite3.connect(str(target))
+    bdir = backups_dir()
+    with _restore_lock(bdir):
+        # Safety backup: encrypted with the same passphrase when restoring an encrypted bundle.
+        safety = None
+        if target.is_file():
+            safety = create_backup(db_path=str(target),
+                                   passphrase=passphrase if b.get("encrypted") else None)
+        db_file, cleanup, reports, rejected = _extract(b, passphrase)
+        restored_reports: list[str] = []
+        rejected_reports = rejected
+        post: dict = {}
+        tmp = target.parent / (target.name + ".restore.tmp")
         try:
-            src.backup(dst)
+            if tmp.exists():
+                tmp.unlink()
+            src = sqlite3.connect(str(db_file))
+            dst = sqlite3.connect(str(tmp))
+            try:
+                src.backup(dst)
+                dst.execute("pragma secure_delete = on")
+                dst.commit()
+            finally:
+                dst.close()
+                src.close()
+            # Never reactivate historical schedules/authorizations/budgets/intents.
+            post = _disable_active_state(tmp)
+            os.replace(tmp, target)
+            declared = {str(f.get("file")): str(f.get("sha256")) for f in (b.get("reports") or {}).get("files", [])}
+            rdir = _reports_dir()
+            if reports or (b.get("reports") or {}).get("dir"):
+                rdir.mkdir(parents=True, exist_ok=True)
+            if reports:
+                for name, data in reports.items():
+                    expected = declared.get(name)
+                    if not _safe_report_name(name) or (expected and hashlib.sha256(data).hexdigest() != expected):
+                        rejected_reports += 1
+                        continue
+                    _atomic_write_bytes(rdir / name, data)
+                    restored_reports.append(name)
+            elif (b.get("reports") or {}).get("dir"):
+                src_dir = bdir / b["reports"]["dir"]
+                for f in sorted(src_dir.glob("*.json")):
+                    if not _safe_report_name(f.name):
+                        rejected_reports += 1
+                        continue
+                    expected = declared.get(f.name)
+                    data = f.read_bytes()
+                    if expected and hashlib.sha256(data).hexdigest() != expected:
+                        rejected_reports += 1
+                        continue
+                    _atomic_write_bytes(rdir / f.name, data)
+                    restored_reports.append(f.name)
+        except Exception:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            raise
         finally:
-            dst.close()
-            src.close()
-        if reports:
-            rdir = _reports_dir()
-            rdir.mkdir(parents=True, exist_ok=True)
-            declared = {f["file"]: f["sha256"] for f in (b.get("reports") or {}).get("files", [])}
-            for name, data in reports.items():
-                expected = declared.get(name)
-                if expected and hashlib.sha256(data).hexdigest() != expected:
-                    continue
-                _atomic_write_bytes(rdir / name, data)
-                restored_reports.append(name)
-        elif (b.get("reports") or {}).get("dir"):
-            src_dir = backups_dir() / b["reports"]["dir"]
-            rdir = _reports_dir()
-            rdir.mkdir(parents=True, exist_ok=True)
-            for f in sorted(src_dir.glob("*.json")):
-                _atomic_write_bytes(rdir / f.name, f.read_bytes())
-                restored_reports.append(f.name)
-        if b.get("portable"):
-            post = _disable_active_state(target)
-    finally:
-        if cleanup is not None:
-            shutil.rmtree(cleanup, ignore_errors=True)
+            if cleanup is not None:
+                shutil.rmtree(cleanup, ignore_errors=True)
     return {"applied": True, "backup": b.get("id"), "target_db": str(target),
             "safety_backup": safety.get("id") if safety else None,
-            "reports_restored": restored_reports, "post_restore": post}
+            "safety_backup_encrypted": bool(safety.get("encrypted")) if safety else None,
+            "reports_restored": restored_reports, "reports_rejected": rejected_reports,
+            "post_restore": post}

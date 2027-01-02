@@ -1,0 +1,57 @@
+# Conciencia PRIVATE STAGING (Update 3.9 — P1)
+# Aislado de produccion: red, volumen, DB y credenciales propias. Bind solo loopback.
+# NO modifica nginx compartido, DNS ni firewall. Acceso de pruebas: tunel SSH.
+#
+# Uso (en el host, tras aprobacion del owner):
+#   mkdir -p /opt/conciencia-staging && cd /opt/conciencia-staging
+#   cp deploy/staging/docker-compose.staging.yml .
+#   docker compose -f docker-compose.staging.yml up -d --build
+#   ssh -L 8790:127.0.0.1:8790 mc-server    # tunel desde tu maquina
+# Rollback:
+#   docker compose -f docker-compose.staging.yml down
+#   docker volume rm conciencia-staging_staging_data   # (opcional: borra datos de staging)
+#   rm -rf /opt/conciencia-staging
+
+services:
+  conciencia-staging:
+    build:
+      context: /opt/conciencia-staging/repo
+      dockerfile: backend/Dockerfile
+    container_name: conciencia-staging
+    restart: unless-stopped
+    environment:
+      CONCIENCIA_HOME: /data
+      CONCIENCIA_STAGING: "1"
+      # DB SQLite propia dentro del volumen de staging (nunca la DB de produccion)
+      DATABASE_URL: sqlite:////data/conciencia.db
+    command: >
+      sh -c "conciencia setup --local && conciencia mcp serve-http --host 0.0.0.0 --port 8790"
+    volumes:
+      - staging_data:/data
+    ports:
+      # SOLO loopback del host: acceso por tunel SSH, sin exposicion publica
+      - "127.0.0.1:8790:8790"
+    networks:
+      - staging_net
+    mem_limit: 512m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8790/health',timeout=3)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  staging_data:
+    name: conciencia-staging_staging_data
+
+networks:
+  staging_net:
+    name: conciencia-staging_net
+    driver: bridge
