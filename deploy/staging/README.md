@@ -1,6 +1,6 @@
 # Private Staging — plan exacto, riesgos y rollback (para aprobación del owner)
 
-Objetivo: staging aislado en Hetzner (`mc-server`, 46.62.196.151) usando recursos existentes, **sin costo adicional** y **sin tocar** DNS, firewall, nginx compartido ni producción.
+Objetivo: staging aislado en Hetzner (`mc-server`, <mc-server-ip>) usando recursos existentes, **sin costo adicional** y **sin tocar** DNS, firewall, nginx compartido ni producción.
 
 ## Cambios exactos en el host (ninguno ejecutado aún)
 

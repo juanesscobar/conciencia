@@ -13,7 +13,7 @@ Fecha: 2027-01-01. Alcance: **auditoría read-only** ejecutada; **no se creó ni
 - `.vercel/project.json`: `projectId=prj_BCIVJWxKLgPfZ4JUL8mgKKQfo10n`, `orgId=team_nbAlthXag44E7Ad9Svq1WU2V` (proyecto de la landing; sirve también a `ai.conciencia.software` vía rama `controlplane-web`).
 - No existe todavía ninguna ruta de dashboard tipo Hub (`/hub`, `/workspaces`) ni endpoints de devices/enrollment en las ramas inspeccionadas.
 
-### Hetzner (lectura remota `mc-server`, 46.62.196.151, solo comandos de inspección)
+### Hetzner (lectura remota `mc-server`, <mc-server-ip>, solo comandos de inspección)
 - Host `ubuntu-4gb-hel1-1`, uptime 154 días, load 0.01/0.03/0.00.
 - Memoria: 3814 MB totales · 1656 usados · 1038 libres · 1463 en caché.
 - Disco `/`: 38G totales · **22G usados · 15G libres (61%)**.

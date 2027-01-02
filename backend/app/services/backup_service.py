@@ -534,6 +534,34 @@ def _restore_lock(bdir: Path):
             pass
 
 
+def _remove_sidecars(db_file: Path) -> int:
+    """Remove stale SQLite WAL/SHM sidecars so they cannot shadow a freshly restored database."""
+    removed = 0
+    for suffix in ("-wal", "-shm", "-journal"):
+        side = db_file.with_name(db_file.name + suffix)
+        try:
+            if side.exists():
+                side.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _replace_with_retry(src: Path, dst: Path, attempts: int = 6) -> None:
+    """Atomic swap with short retries (Windows fails if another process holds the DB open)."""
+    last: Optional[BaseException] = None
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:  # active connection on Windows
+            last = exc
+            time.sleep(0.15 * (i + 1))
+    raise ValueError("could not replace the database: close other processes using it and retry "
+                     "(active SQLite connections)") from last
+
+
 def restore_apply(ref: str, *, passphrase: Optional[str] = None) -> dict:
     b = _find(ref)
     ver = verify_backup(ref, passphrase=passphrase)
@@ -566,7 +594,10 @@ def restore_apply(ref: str, *, passphrase: Optional[str] = None) -> dict:
                 src.close()
             # Never reactivate historical schedules/authorizations/budgets/intents.
             post = _disable_active_state(tmp)
-            os.replace(tmp, target)
+            # Drop stale WAL/SHM/journal sidecars of the previous DB before the swap, then swap atomically.
+            post["sidecars_removed_pre_swap"] = _remove_sidecars(target)
+            _replace_with_retry(tmp, target)
+            post["sidecars_removed_post_swap"] = _remove_sidecars(target)
             declared = {str(f.get("file")): str(f.get("sha256")) for f in (b.get("reports") or {}).get("files", [])}
             rdir = _reports_dir()
             if reports or (b.get("reports") or {}).get("dir"):
