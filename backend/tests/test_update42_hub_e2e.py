@@ -11,6 +11,9 @@ import pytest
 
 from app.services import hub_server, mcp_http, workspace_registry
 
+sync_api = pytest.importorskip("playwright.sync_api")
+sync_playwright = sync_api.sync_playwright
+
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
 
@@ -46,8 +49,6 @@ def _page(browser, token=None):
 
 
 def test_e2e_invalid_token_then_valid_then_logout_and_revocation(db, hub):
-    from playwright.sync_api import sync_playwright
-
     base, _server = hub
     hub_token = mcp_http.create_token("hub-e2e", kind="hub")["token"]
     with sync_playwright() as pw:
@@ -101,8 +102,6 @@ def test_e2e_invalid_token_then_valid_then_logout_and_revocation(db, hub):
 
 
 def test_e2e_empty_states_and_mode_lang_switch(db, hub_isolated):
-    from playwright.sync_api import sync_playwright
-
     base, _server = hub_isolated
     hub_token = mcp_http.create_token("hub-empty", kind="hub")["token"]
     with sync_playwright() as pw:
@@ -148,8 +147,6 @@ def test_e2e_empty_states_and_mode_lang_switch(db, hub_isolated):
 
 
 def test_e2e_network_error_shows_toast(db, hub):
-    from playwright.sync_api import sync_playwright
-
     base, server = hub
     hub_token = mcp_http.create_token("hub-neterr", kind="hub")["token"]
     with sync_playwright() as pw:

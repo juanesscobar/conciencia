@@ -5460,6 +5460,28 @@ def _read_secret(prompt_label: str, use_stdin: bool, confirm: bool = False) -> O
     return value or None
 
 
+def _ask_passphrase_and_call(fn, ref: str, secret: Optional[str], attempts: int = 3):
+    """Interactive passphrase prompt for encrypted backups: up to `attempts` tries, hidden input."""
+    from app.services import backup_service  # noqa: F401  (imported for clarity of the raising fn)
+
+    last: Optional[Exception] = None
+    for i in range(attempts):
+        candidate = secret if (secret is not None and i == 0) else _read_secret("Passphrase del backup", False)
+        try:
+            return fn(ref, passphrase=candidate)
+        except ValueError as exc:
+            last = exc
+            msg = str(exc).lower()
+            if "invalid passphrase" in msg or "corrupted" in msg:
+                if i + 1 < attempts:
+                    console.print(f"Passphrase incorrecta o backup corrupto (intento {i + 1}/{attempts})", style="yellow")
+                continue
+            raise
+    if last is not None:
+        raise last
+    raise ValueError("could not verify the backup: no passphrase provided")
+
+
 @backup_app.command("create")
 def backup_create_cmd(
     include_reports: bool = typer.Option(False, "--include-reports", help="Incluir reportes/entregables JSON"),
@@ -5512,14 +5534,16 @@ def backup_verify_cmd(
 
     secret = _read_secret("Passphrase", use_stdin) if use_stdin else None
     try:
-        try:
+        if use_stdin or secret is not None:
             res = backup_service.verify_backup(ref, passphrase=secret)
-        except ValueError as exc:
-            if secret is None and "encrypted" in str(exc):
-                secret = _read_secret("Passphrase", False)
-                res = backup_service.verify_backup(ref, passphrase=secret)
-            else:
-                raise
+        else:
+            try:
+                res = backup_service.verify_backup(ref)
+            except ValueError as exc:
+                if "encrypted" in str(exc):
+                    res = _ask_passphrase_and_call(backup_service.verify_backup, ref, None)
+                else:
+                    raise
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)
@@ -5561,14 +5585,16 @@ def restore_apply_cmd(
 
     secret = _read_secret("Passphrase", use_stdin) if use_stdin else None
     try:
-        try:
+        if use_stdin or secret is not None:
             res = backup_service.restore_apply(ref, passphrase=secret)
-        except ValueError as exc:
-            if secret is None and "encrypted" in str(exc):
-                secret = _read_secret("Passphrase", False)
-                res = backup_service.restore_apply(ref, passphrase=secret)
-            else:
-                raise
+        else:
+            try:
+                res = backup_service.restore_apply(ref)
+            except ValueError as exc:
+                if "encrypted" in str(exc):
+                    res = _ask_passphrase_and_call(backup_service.restore_apply, ref, None)
+                else:
+                    raise
     except ValueError as exc:
         console.print(f"Error: {exc}", style="red")
         raise typer.Exit(1)

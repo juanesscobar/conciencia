@@ -277,6 +277,7 @@ def create_backup(db_path: Optional[str] = None, *, include_reports: bool = Fals
         dst.close()
         src.close()
     os.replace(tmp_target, target)
+    source_counts = _counts(src_path)
 
     meta = {"id": target.stem, "file": target.name,
             "created_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -337,7 +338,7 @@ def create_backup(db_path: Optional[str] = None, *, include_reports: bool = Fals
             meta.update({"file": enc.name, "encrypted": True, "salt": salt.hex(), "format": "bundle-v1"})
             if meta.get("reports") is not None:
                 meta["reports"]["bundled"] = True
-            meta["counts"] = _counts(src_path)
+            meta["counts"] = _counts(target)  # counts of the backup content (post-strip if portable)
             target.unlink()  # no plaintext copy left behind
             final = enc
         else:
@@ -360,6 +361,9 @@ def create_backup(db_path: Optional[str] = None, *, include_reports: bool = Fals
                 pass
         raise
 
+    meta["source_counts"] = source_counts
+    if portable:
+        meta["portable_backup_counts"] = meta.get("counts", {})
     meta.update({"sha256": _sha256(final), "size_bytes": final.stat().st_size, "source_db": str(src_path)})
     _sign_manifest(meta, passphrase)
     (bdir / (meta["id"] + ".json")).write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -458,7 +462,12 @@ def verify_backup(ref: str, *, passphrase: Optional[str] = None) -> dict:
     if not checks["file_exists"]:
         return {"ok": False, "backup": b.get("id"), "checks": checks}
     checks["sha256_matches"] = (_sha256(path) == b.get("sha256"))
-    checks["manifest_hmac"] = check_manifest(b, passphrase if b.get("encrypted") else None)
+    if b.get("manifest_hmac"):
+        checks["manifest_hmac"] = check_manifest(b, passphrase if b.get("encrypted") else None)
+    else:
+        # legacy backup (metadata created before Update 3.9): no manifest HMAC to verify
+        checks["manifest_hmac"] = None
+        checks["legacy_manifest"] = True
     cleanup = None
     try:
         db_file, cleanup, reports, _rejected = _extract(b, passphrase)
@@ -470,10 +479,17 @@ def verify_backup(ref: str, *, passphrase: Optional[str] = None) -> dict:
             con.close()
         checks["integrity"] = (integrity == "ok")
         checks["core_tables_present"] = {"workspace_roots", "settings", "missions"}.issubset(tables)
+        if b.get("portable") and "local_devices" in tables:
+            con2 = sqlite3.connect("file:" + db_file.as_posix() + "?mode=ro", uri=True)
+            try:
+                checks["portable_no_device_identity"] = (con2.execute("select count(*) from local_devices").fetchone()[0] == 0)
+            finally:
+                con2.close()
         if (b.get("reports") or {}).get("files"):
             rep_dir = backups_dir() / b["reports"]["dir"] if b["reports"].get("dir") else None
             rep_check = _check_declared_reports(b, reports, rep_dir)
             checks["reports_hashes_match"] = bool(rep_check["ok"])
+            checks["reports_included"] = (rep_check["missing"] == 0)
             checks["reports_detail"] = rep_check
     except Exception as exc:  # noqa: BLE001
         checks["integrity"] = False
