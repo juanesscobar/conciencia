@@ -8,24 +8,40 @@ mirada al **Workspace Hub** local.
 - Python 3.11+ (Windows, Linux o macOS).
 - Git (para clonar el repo mientras PyPI no esté publicado).
 
-## 2. Instalación (3 comandos)
+## 2. Instalación de la beta 0.7.0b1
 
-```bash
-git clone https://github.com/juanesscobar/mission-control.git
-cd mission-control/backend
-python -m pip install -e ".[recovery]"
-```
+Clona explícitamente la rama de desarrollo en un directorio nuevo; la rama estable 0.6.1 no incluye el Hub. Si ya existe el directorio o perfil, elige un nombre nuevo.
+
+### Windows (PowerShell)
 
 ```powershell
-# Windows (PowerShell)
+git clone --branch feat/intelligent-workspace-p0 https://github.com/juanesscobar/conciencia.git conciencia-beta
+cd conciencia-beta
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install "./backend[recovery]"
+$env:CONCIENCIA_HOME = "$HOME\.conciencia-beta"
+Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
 conciencia setup --local
+conciencia doctor
 conciencia demo
 conciencia home
 ```
 
+### Linux / macOS (Bash)
+
 ```bash
-# Linux / macOS
-conciencia setup --local && conciencia demo && conciencia home
+git clone --branch feat/intelligent-workspace-p0 https://github.com/juanesscobar/conciencia.git conciencia-beta
+cd conciencia-beta
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install "./backend[recovery]"
+export CONCIENCIA_HOME="$HOME/.conciencia-beta"
+unset DATABASE_URL
+conciencia setup --local
+conciencia doctor
+conciencia demo
+conciencia home
 ```
 
 `setup --local` crea el esquema, los agentes built-in y el provider simulado (0 costo, sin red).
@@ -58,10 +74,13 @@ conciencia hub                                       # abrí http://127.0.0.1:87
 ```powershell
 conciencia backup create --portable --include-reports --encrypt    # pide passphrase sin eco
 conciencia backup list
-conciencia backup verify <id>                                      # pide passphrase si está cifrado
-conciencia restore apply <id>                                      # verifica + safety backup + swap atómico
+conciencia backup verify BACKUP_ID                                      # pide passphrase si está cifrado
+conciencia restore preview BACKUP_ID
+# Solo en un perfil de recuperación aislado, con los demás procesos detenidos:
+conciencia restore apply BACKUP_ID                                      # verifica + safety backup + swap atómico
 ```
 
+- Sustituye `BACKUP_ID` por el identificador que muestra `backup list`.
 - `--portable`: sin identidad de dispositivo, sin settings secretos, texto redactado por patrón y archivo
   compactado. **No** es "libre de secretos" garantizado (el scrubbing es heurístico).
 - La passphrase nunca se pasa por argumento: se pide en el prompt oculto o con `--passphrase-stdin`.
