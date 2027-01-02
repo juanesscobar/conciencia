@@ -48,6 +48,55 @@ agentes, herramientas, estado, aprobaciones y trazabilidad completa.
 
 ---
 
+## Beta 0.7.0b1 - Intelligent Workspace (rama de desarrollo)
+
+> Esta rama es la linea **estable 0.6.1** (ver badges y Quickstart abajo).
+> El trabajo de **Intelligent Workspace** vive en la rama de desarrollo
+> `feat/intelligent-workspace-p0` como **0.7.0b1**; todavia no forma parte de la version estable.
+
+Que agrega la beta (local-first; sin cuenta, sin API keys, sin Docker):
+
+- `conciencia setup --local` - perfil SQLite + runtime simulado
+- `conciencia workspace add/scan/search/doctor/summary/audit` - indice offline de carpetas autorizadas + auditorias deterministas (costo LLM $0)
+- `conciencia backup create --portable --include-reports --encrypt` - un bundle cifrado; restore verificado y atomico
+- `conciencia hub` - dashboard Workspace Hub read-only en `127.0.0.1:8791`: Home, Workspace, Context, Intelligence, Mission Control, Connect (Ctrl+K, es/en/pt, claro/oscuro, Essential/Operator)
+- `conciencia mcp serve` / `mcp serve-http` - MCP STDIO + gateway HTTP local (scopes bearer por herramienta, auditoria, solo loopback)
+
+Quickstart (beta, desde la rama de desarrollo):
+
+```bash
+git clone -b feat/intelligent-workspace-p0 https://github.com/juanesscobar/mission-control.git
+cd mission-control/backend
+python -m pip install -e ".[recovery]"
+conciencia setup --local
+conciencia demo
+conciencia workspace add "C:\work\my-project" && conciencia workspace scan && conciencia workspace audit
+conciencia mcp token-create --label hub --kind hub && conciencia hub
+```
+
+Hub real (proyecto sintetico; sin datos personales):
+
+![Workspace Hub - Home](docs/product/screenshots/01-home-essential-dark.png)
+![Workspace Hub - Mission Control](docs/product/screenshots/06-mission-control-dark.png)
+![Workspace Hub - Command palette](docs/product/screenshots/08-command-palette.png)
+
+Estable vs beta:
+
+| Area | Estable 0.6.1 (esta rama) | Beta 0.7.0b1 (rama de desarrollo) |
+|------|---------------------------|-----------------------------------|
+| Version del paquete | 0.6.1 | 0.7.0b1 |
+| CLI Intelligent Workspace | - | `workspace scan/search/doctor/audit` |
+| Workspace Hub (local, read-only) | - | `conciencia hub` |
+| Auditorias deterministas (costo LLM $0) | - | si |
+| Backup portable cifrado + restore verificado | backup basico | bundle cifrado + HMAC de manifest + restore atomico |
+| MCP | STDIO (linea beta, no en 0.6.1) | STDIO + gateway HTTP local |
+| Connect / sync / OAuth | - | en progreso (no se anuncia) |
+
+Guia para beta testers: [docs/product/BETA_TESTERS_GUIDE.md](docs/product/BETA_TESTERS_GUIDE.md).
+PyPI: **todavia sin publicar** - instalar desde GitHub (estable: esta rama; beta: la rama de desarrollo).
+
+---
+
 ## 🚀 Quickstart (3 comandos)
 
 ```bash
