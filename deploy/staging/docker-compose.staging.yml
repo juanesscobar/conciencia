@@ -26,6 +26,7 @@ services:
     ports:
       # SOLO loopback del host: acceso por tunel SSH, sin exposicion publica
       - "127.0.0.1:8790:8790"
+      - "127.0.0.1:8791:8791"
     networks:
       - staging_net
     mem_limit: 512m

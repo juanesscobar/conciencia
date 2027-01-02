@@ -5737,6 +5737,26 @@ def mcp_audit_cmd(
                       f"status={row.get('status')} {row.get('duration_ms')}ms")
 
 
+@app.command("hub")
+def hub_cmd(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind address (loopback por defecto)"),
+    port: int = typer.Option(8791, "--port", help="Puerto TCP"),
+):
+    """Workspace Hub local read-only: dashboard HTML + /api/hub/overview con datos reales (bearer token)."""
+    from app.services import hub_server, mcp_http
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print(f"[WARN] bind no-loopback solicitado: {host}", style="yellow")
+    try:
+        mcp_http.load_token(create=True)
+        console.print(f"[OK] hub en http://{host}:{port}/  (token: {mcp_http.token_path()} / mcp token-create)")
+        code = hub_server.serve_http(_make_session, host=host, port=port)
+    except OSError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    raise typer.Exit(code)
+
+
 @workspace_app.command("onboard")
 def workspace_onboard_cmd(
     path: str = typer.Argument(..., help="Carpeta del proyecto a analizar (solo lectura, no ejecuta nada)"),
