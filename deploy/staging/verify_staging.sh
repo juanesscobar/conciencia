@@ -24,6 +24,16 @@ echo "tools_call_ok=$(printf '%s' "$call" | python3 -c 'import json,sys; d=json.
 echo "== usage =="
 docker stats --no-stream --format '{{.Name}} mem={{.MemUsage}} cpu={{.CPUPerc}}' conciencia-staging
 
+echo "== hub =="
+echo -n "hub_health: "; curl -s -m 5 http://127.0.0.1:8791/health; echo
+hcode=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8791/)
+echo "hub_index_http=$hcode"
+acode=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8791/api/hub/overview)
+echo "hub_api_noauth_http=$acode"
+hapi=$(curl -s -m 5 http://127.0.0.1:8791/api/hub/overview -H "Authorization: Bearer ${TOKEN}")
+echo "hub_api_ok=$(printf '%s' "$hapi" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("roots" in (d.get("state") or {}))')"
+echo "hub_index_has_sections=$(curl -s -m 5 http://127.0.0.1:8791/ | grep -c 'Context Vault')"
+
 echo "== data volume =="
 docker exec conciencia-staging ls -la /data | head -10
 
