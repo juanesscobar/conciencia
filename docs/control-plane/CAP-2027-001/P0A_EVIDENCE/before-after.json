@@ -1,0 +1,30 @@
+{
+  "mission": "CP-002 / CAP-2027-001",
+  "phase": "P0-A controlled production schema rollout",
+  "date_utc": "2026-12-25",
+  "pinned_commit": "8b235c8ad376d4b4f2f20dafc0583c4b9f71c7c6",
+  "maintenance_window": {"start_utc": "2026-12-25T21:28:48Z", "end_utc": "2026-12-25T21:30:57Z", "seconds": 129},
+  "before": {
+    "version": null, "alembic_version_table": false, "cost_records_columns": 9,
+    "schema_columns": 445, "schema_indexes": 82, "schema_constraints": 71,
+    "counts": {"missions": 0, "mission_runs": 0, "workflow_runs": 0, "cost_records": 8, "leads": 2422,
+               "tracking_events": 443, "tasks": 20, "agent_executions": 9, "commercial_opportunities": 11,
+               "projects": 6, "users": 2, "agents": 11, "context_packs": 0, "evidence": 0,
+               "audit_events": 0, "policies": 0, "budget_reservations": 0},
+    "cost_total_usd": 0.012293
+  },
+  "after": {
+    "version": "cp002econ01", "cost_records_columns": 19, "new_columns_present": 10,
+    "new_indexes": 5, "new_fks": 2, "schema_columns": 456, "schema_indexes": 88, "schema_constraints": 74,
+    "counts": {"missions": 0, "mission_runs": 0, "workflow_runs": 0, "cost_records": 8, "leads": 2422,
+               "tracking_events": 443, "tasks": 20, "agent_executions": 9, "commercial_opportunities": 11,
+               "projects": 6, "users": 2, "agents": 11, "context_packs": 0, "evidence": 0,
+               "audit_events": 0, "policies": 0, "budget_reservations": 0},
+    "cost_total_usd": 0.012293,
+    "new_columns_nonnull": 0,
+    "fk_orphans": {"cost_mission": 0, "cost_project": 0},
+    "fks_validated": 2
+  },
+  "counts_unchanged": true,
+  "totals_unchanged": true
+}

@@ -46,6 +46,7 @@ def _get_api_key(provider: str) -> str:
         "anthropic": "ANTHROPIC_API_KEY",
         "google": "GOOGLE_API_KEY",
         "openrouter": "OPENROUTER_API_KEY",
+        "nebius": "NEBIUS_API_KEY",
     }
     env_key = key_env_map.get(provider, f"{provider.upper()}_API_KEY")
     return os.getenv(env_key) or _db_setting(env_key) or ""
@@ -68,11 +69,18 @@ def get_config(provider: Optional[str] = None, model: Optional[str] = None) -> d
     Si se pasa provider/model explícitos (ej: del registro del agente),
     esos prevalecen sobre la config global.
     """
-    active_provider = os.getenv("LLM_PROVIDER") or _db_setting("LLM_PROVIDER") or "deepseek"
-    active_provider = active_provider.strip().lower()
+    global_provider = (os.getenv("LLM_PROVIDER") or _db_setting("LLM_PROVIDER") or "deepseek").strip().lower()
+    active_provider = global_provider
 
     if provider:
         active_provider = provider.strip().lower()
+
+    # Explicit simulated profile (LLM_PROVIDER=simulated, set by
+    # `conciencia setup --local`): determinism wins over per-agent providers so
+    # the local demo never performs external calls nor requires API keys.
+    simulated_profile = global_provider == "simulated"
+    if simulated_profile:
+        active_provider = "simulated"
 
     api_key = _get_api_key(active_provider)
     active_model = os.getenv("LLM_MODEL") or _db_setting("LLM_MODEL")
@@ -85,6 +93,8 @@ def get_config(provider: Optional[str] = None, model: Optional[str] = None) -> d
         "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.0-flash"},
         "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat"},
         "ollama": {"base_url": "http://localhost:11434/v1", "model": "llama3.2"},
+        "simulated": {"base_url": "http://simulated.local", "model": "simulated-deterministic"},
+        "nebius": {"base_url": "https://api.tokenfactory.nebius.com/v1", "model": "nvidia/Nemotron-3_5-Lightning"},
     }
 
     provider_defaults = defaults.get(active_provider, defaults["deepseek"])
@@ -93,20 +103,17 @@ def get_config(provider: Optional[str] = None, model: Optional[str] = None) -> d
     return {
         "provider": active_provider,
         "api_key": api_key,
-        "model": model or active_model or provider_defaults["model"],
+        "model": ("simulated-deterministic" if simulated_profile
+                  else (model or active_model or provider_defaults["model"])),
         "base_url": base_url,
     }
 
 
 def is_configured() -> bool:
-    """Verifica si hay al menos un provider configurado."""
-    providers = ["deepseek", "openai", "anthropic", "google", "openrouter", "ollama"]
-    for p in providers:
-        if p == "ollama":
-            return True  # Ollama es local, no requiere key
-        if _get_api_key(p):
-            return True
-    return False
+    """Return readiness of the selected provider used by actual execution."""
+    from app.services.capability_readiness import provider_readiness
+
+    return provider_readiness()["ready"]
 
 
 def run_agent(agent_name: str, system_prompt: str, task: str, context: Optional[str] = None) -> dict:
@@ -200,7 +207,7 @@ def run_agent(agent_name: str, system_prompt: str, task: str, context: Optional[
             "usage": usage_dict,
             "model": result.model,
             "provider": result.provider,
-            "simulated": False,
+            "simulated": bool(result.provider == "simulated" or (result.metadata or {}).get("simulated")),
             "cost_usd": result.usage.cost_usd if result.usage else 0.0,
             "fallback_used": result.fallback_used,
             "retries": result.retries,
@@ -239,6 +246,7 @@ def test_connection(provider: Optional[str] = None, api_key: Optional[str] = Non
         "google": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.0-flash"},
         "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat"},
         "ollama": {"base_url": "http://localhost:11434/v1", "model": "llama3.2"},
+        "nebius": {"base_url": "https://api.tokenfactory.nebius.com/v1", "model": "nvidia/Nemotron-3_5-Lightning"},
     }
 
     provider_defaults = defaults.get(provider, defaults["deepseek"])

@@ -143,7 +143,11 @@ class TestJobExecution:
         ])
 
         with patch("app.modules.leadhunter.sources.overpass.OverpassSource.fetch", mock_fetch):
-            job = create_job(db, name="Sync Test", project_id=None, criteria={"source": "overpass", "limit": 1})
+            # Worker lifecycle: this test runs `_execute` synchronously. Do not start
+            # the background daemon thread (it would share the test's single in-memory
+            # SQLite connection and race the synchronous session/transaction).
+            job = create_job(db, name="Sync Test", project_id=None,
+                             criteria={"source": "overpass", "limit": 1}, start_thread=False)
             job_id = job.id
 
             job = db.query(LeadHunterJob).filter(LeadHunterJob.id == job_id).first()
@@ -158,7 +162,8 @@ class TestJobExecution:
         from app.modules.leadhunter.jobs import _execute, create_job
         from app.modules.leadhunter.models import LeadHunterJob, LeadHunterJobStatus
 
-        job = create_job(db, name="Bad Source", project_id=None, criteria={"source": "nonexistent"})
+        job = create_job(db, name="Bad Source", project_id=None,
+                         criteria={"source": "nonexistent"}, start_thread=False)
         job_id = job.id
 
         with patch("app.modules.leadhunter.jobs.start_job"):

@@ -87,7 +87,7 @@ Login local: `admin` / `MC-Admin#2026!` (seed: `scripts/seed_local_admin.py`, gi
 
 1. **DEEPSEEK_API_KEY** — sin key, propuestas y agentes corren en modo simulado (bloquea demo real)
 2. **SMTP** — envío de propuestas por email real requiere credenciales (hoy mailto)
-3. **WhatsApp bridge en MC** — el bot con QR vive en `C:\Users\juane\Atiendo AI` (:8010), no integrado al dashboard MC
+3. **WhatsApp bridge en MC** — el bot con QR vive en `C:\Users\<user>\Atiendo AI` (:8010), no integrado al dashboard MC
 
 ## Próximos pasos (Plan)
 

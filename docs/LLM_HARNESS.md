@@ -13,7 +13,7 @@ app/services/llm_harness/
 ├── routing.py           → (reservado) routing inteligente
 ├── token_budget.py      → 🆕 TokenOptimizer: eficiencia de tokens (context budget + cost guard)
 └── providers/
-    ├── deepseek.py · openai_provider.py · anthropic.py · google.py · ollama.py · openrouter.py
+    ├── deepseek.py · openai_provider.py · anthropic.py · google.py · ollama.py · openrouter.py · nebius.py
 ```
 
 Capa de compatibilidad: `app/services/llm.py` (`run_agent()`) — usada por LeadHunter,
@@ -42,8 +42,9 @@ Estadísticas por ejecución devueltas en `result.metadata["token_stats"]`:
 
 | Variable | Default | Descripción |
 |---|---|---|
-| `LLM_PROVIDER` | `deepseek` | Provider activo |
-| `DEEPSEEK_API_KEY` | — | Key del provider |
+| `LLM_PROVIDER` | `deepseek` | Provider activo (`deepseek`, `openai`, `anthropic`, `google`, `openrouter`, `nebius`, `ollama`) |
+| `DEEPSEEK_API_KEY` | - | Key del provider |
+| `NEBIUS_API_KEY` | - | Nebius Token Factory (NVIDIA Nemotron) |
 | `LLM_MODEL` | por provider | Modelo activo |
 | `LLM_FALLBACK_PROVIDERS` | `[]` | JSON array, ej: `["openrouter","ollama"]` |
 | `LLM_EFFICIENT_MODE` | `true` | Activa TokenOptimizer |
@@ -66,6 +67,14 @@ print(result.output, result.metadata.get("token_stats"))
 ```
 
 O vía capa de compatibilidad: `run_agent("dev", system_prompt, task, context)`.
+
+### Nebius Token Factory (NVIDIA Nemotron)
+
+`provider="nebius"` usa el endpoint OpenAI-compatible
+`https://api.tokenfactory.nebius.com/v1` con `NEBIUS_API_KEY`. El modelo por
+defecto es `nvidia/Nemotron-3_5-Lightning` (30B MoE, 3B activos, 1M de contexto,
+$0.06/1M input y $0.24/1M output). También están en el pricing:
+`nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B`, `nvidia/Nemotron-3-Ultra-550b-a55b`.
 
 ## 5. Principios (harness engineering)
 

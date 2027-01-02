@@ -28,12 +28,18 @@ router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 
 SENSITIVE_KEYS = {
     "LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-    "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "GITHUB_TOKEN", "RESEND_API_KEY", "SMTP_PASS",
+    "GOOGLE_API_KEY", "OPENROUTER_API_KEY", "NEBIUS_API_KEY", "GITHUB_TOKEN", "RESEND_API_KEY", "SMTP_PASS",
 }
 VISIBLE_KEYS = {
     "LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL", "LLM_FALLBACK_PROVIDERS",
     "GITHUB_USERNAME",
     "LEADHUNTER_CRON", "LEADHUNTER_BBOX", "LEADHUNTER_SCOPE",
+    "SEARCH_DEFAULT_COUNTRY", "SEARCH_ALLOWED_COUNTRIES",
+    "SEARCH_DEFAULT_REGION", "SEARCH_DEFAULT_CITY", "SEARCH_SCOPE",
+    "SEARCH_GEO_PROVIDER", "SEARCH_CACHE_TTL",
+    "SEARCH_QUERY_CACHE_TTL",
+    "EMBEDDING_ENABLED", "EMBEDDING_MODEL", "EMBEDDING_PROVIDER", "EMBEDDING_BACKEND", "EMBEDDING_BASE_URL",
+    "RANKING_WEIGHTS",
     "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_FROM",
 }
 
@@ -131,6 +137,15 @@ def get_integrations(
             "cron": os.getenv("LEADHUNTER_CRON", LEADHUNTER_CRON),
             "bbox": os.getenv("LEADHUNTER_BBOX", LEADHUNTER_BBOX),
             "scope": os.getenv("LEADHUNTER_SCOPE", "bbox"),
+            "geo": {
+                "default_country": os.getenv("SEARCH_DEFAULT_COUNTRY", "PY"),
+                "allowed_countries": os.getenv("SEARCH_ALLOWED_COUNTRIES", "PY,BR,AR,UY"),
+                "default_region": os.getenv("SEARCH_DEFAULT_REGION") or None,
+                "default_city": os.getenv("SEARCH_DEFAULT_CITY") or None,
+                "search_scope": os.getenv("SEARCH_SCOPE") or None,
+                "geo_provider": os.getenv("SEARCH_GEO_PROVIDER", "osm"),
+                "cache_ttl": os.getenv("SEARCH_CACHE_TTL", "86400"),
+            },
         },
         "email": {
             "smtp_configured": bool(os.getenv("SMTP_HOST") or _db_setting("SMTP_HOST")),
@@ -178,6 +193,11 @@ def get_providers_status(
             "configured": bool(os.getenv("OPENROUTER_API_KEY") or _db_setting("OPENROUTER_API_KEY")),
             "default_model": "deepseek/deepseek-chat",
             "default_base_url": "https://openrouter.ai/api/v1",
+        },
+        "nebius": {
+            "configured": bool(os.getenv("NEBIUS_API_KEY") or _db_setting("NEBIUS_API_KEY")),
+            "default_model": "nvidia/Nemotron-3_5-Lightning",
+            "default_base_url": "https://api.tokenfactory.nebius.com/v1",
         },
     }
 

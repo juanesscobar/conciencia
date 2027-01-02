@@ -20,6 +20,11 @@ import Leads from './pages/Leads'
 import Email from './pages/Email'
 import Settings from './pages/Settings'
 import Login from './pages/Login'
+import Missions from './pages/Missions'
+import Overview from './pages/Overview'
+import Cia from './pages/Cia'
+import Commercial from './pages/Commercial'
+import ActionCenter from './pages/ActionCenter'
 
 function AppShell({ children }: { children: React.ReactNode }) {
   const { user } = useAuth()
@@ -50,7 +55,12 @@ function App() {
         element={isAuthenticated ? <Navigate to="/" replace /> : <Login />}
       />
       <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/overview" element={<ProtectedRoute><Overview /></ProtectedRoute>} />
       <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
+      <Route path="/missions" element={<ProtectedRoute><Missions /></ProtectedRoute>} />
+      <Route path="/cia" element={<ProtectedRoute><Cia /></ProtectedRoute>} />
+      <Route path="/commercial" element={<ProtectedRoute><Commercial /></ProtectedRoute>} />
+      <Route path="/action-center" element={<ProtectedRoute><ActionCenter /></ProtectedRoute>} />
       <Route path="/projects/:id" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
       <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
       <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />

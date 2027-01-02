@@ -33,3 +33,14 @@ def list_runtimes() -> list:
 def adapters() -> Dict[str, AgentAdapter]:
     _ensure()
     return _ADAPTERS
+
+
+def has_adapter(runtime: str) -> bool:
+    """True when an execution adapter is registered for this runtime."""
+    return get_adapter(runtime) is not None
+
+
+def adapter_names() -> list:
+    """Runtime names that can actually execute missions today."""
+    _ensure()
+    return sorted(_ADAPTERS.keys())

@@ -11,5 +11,5 @@ Suggested captures (1920px wide, PNG):
 5. `leads.png` — Lead Hunter pipeline (kanban + proposals)
 6. `governance.png` — Governance / audit / costs
 
-How to capture: open https://mc.46.62.196.151.sslip.io → log in → Win+Shift+S →
+How to capture: open https://app.conciencia.software → log in → Win+Shift+S →
 save into this folder → update the `📸 Screenshots` section of `README.md`.

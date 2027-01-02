@@ -1,0 +1,223 @@
+name: Release (manual, disabled by default)
+
+# ============================================================
+# PREPARED ONLY — NOT EXECUTED. Requires owner approval to publish.
+# ------------------------------------------------------------
+# Triggers:
+#   - workflow_dispatch (manual, dry-run by default: builds + signs +
+#     uploads artifacts to the workflow run, NEVER publishes).
+#   - push of a tag v*: builds and verifies; publication additionally requires
+#     vars.PUBLISH_ENABLED == 'true', exact tag/version, and environment approval.
+#   - non-dry-run manual publication is permitted only from the default branch
+#     or a verified version tag, and requires the same repository variable.
+#
+# Publishing uses PyPI Trusted Publishing (OIDC) — no API tokens stored.
+# Required one-time setup on PyPI (owner action):
+#   publisher: GitHub Actions
+#   owner: juanesscobar, repository: conciencia
+#   workflow: publish.yml
+#   environment: pypi
+# Required repository configuration:
+#   environment "pypi" (configure required reviewers before enabling publication)
+#   environment "release" (configure required reviewers for draft release creation)
+#   variable PUBLISH_ENABLED=true (only when the owner decides to publish)
+# ============================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build, checksum and SBOM only (no publish)"
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION=$(python - <<'PY'
+          import tomllib
+          print(tomllib.load(open("backend/pyproject.toml", "rb"))["project"]["version"])
+          PY
+          )
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release tag and ancestry
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error::Release tag does not match the package version"
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+
+      - name: Build sdist + wheel
+        run: |
+          python -m pip install --upgrade "build>=1.2" wheel
+          cd backend
+          python -m build --sdist --wheel --outdir dist
+
+      - name: Audit wheel and sdist
+        run: python scripts/audit_wheel.py backend/dist/conciencia_platform-*.whl backend/dist/conciencia_platform-*.tar.gz
+
+      - name: Verify clean-venv install from the built wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/verify"
+          PY="$RUNNER_TEMP/verify/bin/python"
+          "$PY" -m pip install --upgrade pip
+          "$PY" -m pip install backend/dist/conciencia_platform-*.whl
+          export CONCIENCIA_HOME="$RUNNER_TEMP/home"
+          "$RUNNER_TEMP/verify/bin/conciencia" setup --local > /dev/null
+          "$RUNNER_TEMP/verify/bin/conciencia" doctor --json > doctor.json
+          "$RUNNER_TEMP/verify/bin/conciencia" demo --json > demo.json
+          python - <<'PY'
+          import json
+          assert json.load(open("doctor.json"))["state"] == "READY"
+          assert json.load(open("demo.json"))["ok"] is True
+          PY
+
+      - name: Generate SBOM (CycloneDX) and SHA-256 checksums
+        run: |
+          python -m venv "$RUNNER_TEMP/sbomvenv"
+          "$RUNNER_TEMP/sbomvenv/bin/python" -m pip install --quiet backend/dist/conciencia_platform-*.whl
+          "$RUNNER_TEMP/sbomvenv/bin/python" scripts/generate_sbom.py --output backend/dist/sbom.cdx.json
+          python - <<'PY'
+          import hashlib, pathlib
+          dist = pathlib.Path("backend/dist")
+          lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"
+                   for p in sorted(dist.iterdir()) if p.is_file() and p.name != "SHA256SUMS.txt"]
+          (dist / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: conciencia-platform-${{ steps.version.outputs.version }}
+          path: |
+            backend/dist/*.whl
+            backend/dist/*.tar.gz
+            backend/dist/SHA256SUMS.txt
+            backend/dist/sbom*.json
+
+  publish-pypi:
+    needs: build
+    if: >-
+      vars.PUBLISH_ENABLED == 'true' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.dry_run == false &&
+        (startsWith(github.ref, 'refs/tags/v') ||
+         github.ref == format('refs/heads/{0}', github.event.repository.default_branch))))
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/conciencia-platform/
+    permissions:
+      id-token: write   # OIDC Trusted Publishing
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: conciencia-platform-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Verify checksums and isolate Python distributions
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          sdists=(dist/*.tar.gz)
+          [[ ${#wheels[@]} -eq 1 && ${#sdists[@]} -eq 1 ]]
+          mkdir publish-dist
+          cp -- "${wheels[0]}" "${sdists[0]}" publish-dist/
+      - name: Publish to PyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: publish-dist/
+
+  attest:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: conciencia-platform-*
+          path: dist
+      - name: Attest build provenance (SLSA) for distribution artifacts
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/**/*.whl
+            dist/**/*.tar.gz
+            dist/**/SHA256SUMS.txt
+            dist/**/sbom*.json
+
+  github-release:
+    needs: [build, attest]
+    if: vars.PUBLISH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: conciencia-platform-*
+          path: dist
+      - name: Create GitHub Release (draft) with artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            dist/**/*.whl
+            dist/**/*.tar.gz
+            dist/**/SHA256SUMS.txt
+            dist/**/sbom*.json
+
+  # Docker images versioned (build+attest only; registry push requires approval).
+  docker:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image (local, not pushed)
+        run: |
+          VERSION="${{ needs.build.outputs.version }}"
+          docker build -t "conciencia-platform-backend:${VERSION}" -t "conciencia-platform-backend:latest" backend
+          docker image inspect "conciencia-platform-backend:${VERSION}" --format '{{.Id}}'
+      # To publish (needs owner approval + registry credentials):
+      #   permissions: packages: write
+      #   tags: ghcr.io/juanesscobar/conciencia-platform-backend:${VERSION}, :sha-<commit>

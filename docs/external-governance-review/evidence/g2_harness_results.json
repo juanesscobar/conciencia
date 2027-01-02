@@ -1,0 +1,170 @@
+{
+ "meta": {
+  "generated_at": "2026-12-26T23:17:40Z",
+  "gov_src": "C:\\Users\\<user>\\.openclaw\\workspace\\mission-control",
+  "database": "mc_gov_harness"
+ },
+ "passed": 14,
+ "total": 14,
+ "all_ok": true,
+ "scenarios": [
+  {
+   "id": "G2-1",
+   "name": "positive_control",
+   "passed": true,
+   "observed": {
+    "reservation_status": "reserved",
+    "settled_status": "settled",
+    "snapshot": {
+     "settled_usd": 0.15,
+     "reserved_usd": 0.0,
+     "remaining_usd": 0.85
+    }
+   }
+  },
+  {
+   "id": "G2-2",
+   "name": "original_S7_four_workers",
+   "passed": true,
+   "observed": [
+    {
+     "widen": 0.0,
+     "granted": 1,
+     "reserved_micros": 400000,
+     "ok": true
+    },
+    {
+     "widen": 0.3,
+     "granted": 1,
+     "reserved_micros": 400000,
+     "ok": true
+    }
+   ]
+  },
+  {
+   "id": "G2-3",
+   "name": "high_concurrency_reservation_stress",
+   "passed": true,
+   "observed": {
+    "workers": 10,
+    "amount": 0.1,
+    "limit": 0.5,
+    "granted": 5,
+    "reserved_micros": 500000
+   }
+  },
+  {
+   "id": "G2-4",
+   "name": "original_S8_alternative_paths",
+   "passed": true,
+   "observed": {
+    "workflow_api": {
+     "http_status": 200,
+     "dispatch_calls": 1,
+     "budget_reservations": 1
+    },
+    "agent_api": {
+     "http_status": 200,
+     "dispatch_calls": 2,
+     "budget_reservations": 2
+    },
+    "cli_approve": {
+     "returncode": 0,
+     "gate_status": "approved",
+     "actor_field": true,
+     "stderr_tail": ""
+    }
+   }
+  },
+  {
+   "id": "G2-5",
+   "name": "duplicate_reservation_requests",
+   "passed": true,
+   "observed": {
+    "same_id": true,
+    "reserved_micros": 200000
+   }
+  },
+  {
+   "id": "G2-6",
+   "name": "duplicate_settlement_requests",
+   "passed": true,
+   "observed": {
+    "settled_micros": 250000
+   }
+  },
+  {
+   "id": "G2-7",
+   "name": "idempotency_key_reuse_different_payloads",
+   "passed": true,
+   "observed": {
+    "conflicts": 2
+   }
+  },
+  {
+   "id": "G2-8",
+   "name": "reservation_transaction_rollback",
+   "passed": true,
+   "observed": {
+    "raised": true,
+    "reservation_rows": 0
+   }
+  },
+  {
+   "id": "G2-9",
+   "name": "confirmed_pre_dispatch_failure",
+   "passed": true,
+   "observed": {
+    "reservation_status": "released",
+    "available_micros": 500000
+   }
+  },
+  {
+   "id": "G2-10",
+   "name": "ambiguous_provider_timeout",
+   "passed": true,
+   "observed": {
+    "status": "uncertain",
+    "uncertain_micros": 400000,
+    "release_blocked": true
+   }
+  },
+  {
+   "id": "G2-11",
+   "name": "actual_exceeds_estimated",
+   "passed": true,
+   "observed": {
+    "over_estimate": true,
+    "settled_micros": 800000,
+    "further_reservation_denied": true
+   }
+  },
+  {
+   "id": "G2-12",
+   "name": "multiple_applicable_scopes",
+   "passed": true,
+   "observed": {
+    "reserved": "reserved",
+    "global_denied": true,
+    "concurrency_errors": []
+   }
+  },
+  {
+   "id": "G2-13",
+   "name": "missing_or_unavailable_budget_storage",
+   "passed": true,
+   "observed": {
+    "fail_closed_exception": "ProgrammingError"
+   }
+  },
+  {
+   "id": "G2-14",
+   "name": "G1_authorization_controls_regression",
+   "passed": true,
+   "observed": {
+    "returncode": 0,
+    "tail": "s deprecated and will be removed, use `min_length` instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.10/migration/\n    warn('`min_items` is deprecated and will be removed, use `min_length` instead', DeprecationWarning)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n11 passed, 22 warnings in 29.57s\n"
+   }
+  }
+ ]
+}
