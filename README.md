@@ -70,14 +70,10 @@ What the beta adds (local-first; no account, no API keys, no Docker):
 Quickstart (beta, from the development branch):
 
 ```bash
-git clone -b feat/intelligent-workspace-p0 https://github.com/juanesscobar/mission-control.git
-cd mission-control/backend
-python -m pip install -e ".[recovery]"
-conciencia setup --local
-conciencia demo
-conciencia workspace add "C:\work\my-project" && conciencia workspace scan && conciencia workspace audit
-conciencia mcp token-create --label hub --kind hub && conciencia hub
+git clone --branch feat/intelligent-workspace-p0 https://github.com/juanesscobar/conciencia.git conciencia-beta
 ```
+
+Follow the [beta installation guide](docs/product/BETA_TESTERS_GUIDE.md) for Windows, Linux and macOS, including an isolated virtual environment and the beta-only workspace and Hub commands. The stable Quick Start below remains for 0.6.1.
 
 Real Hub UI (seeded synthetic project; no personal data):
 
