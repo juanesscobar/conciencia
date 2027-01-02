@@ -78,6 +78,10 @@ connection_app = typer.Typer(help="Connections: inspeccionar sistemas externos."
 app.add_typer(leads_app, name="leads")
 app.add_typer(lead_app, name="lead")
 app.add_typer(project_app, name="project")
+workspace_app = typer.Typer(help="Workspace: roots autorizados, inventario, busqueda local y diagnostico (Intelligent Workspace P0).")
+app.add_typer(workspace_app, name="workspace")
+mcp_app = typer.Typer(help="Conciencia MCP server (stdio, read-only) - P1.")
+app.add_typer(mcp_app, name="mcp")
 app.add_typer(work_app, name="work")
 app.add_typer(report_app, name="report")
 app.add_typer(connection_app, name="connection")
@@ -96,7 +100,7 @@ app.add_typer(runtime_app, name="runtime")
 
 console = Console()
 
-CLI_VERSION = "0.6.1"
+CLI_VERSION = "0.7.0b1"
 _LANG_OVERRIDE: Optional[str] = None
 
 
@@ -755,6 +759,36 @@ def project_root(
         project_list(json_out=json_out)
 
 
+def _project_git_meta(db, project):
+    """Git metadata for a project linked to an active workspace root (IW-005)."""
+    try:
+        from pathlib import Path as _Path
+
+        from app.services import workspace_registry
+
+        root = db.query(workspace_registry.WorkspaceRoot).filter(
+            workspace_registry.WorkspaceRoot.project_id == project.id,
+            workspace_registry.WorkspaceRoot.active.is_(True),
+        ).first()
+        if root is None:
+            return None
+        facts = workspace_registry.git_facts(_Path(root.path))
+        if not facts.get("is_repo"):
+            return {"is_repo": False}
+        try:
+            from app.services import workspace_intelligence as _wi
+
+            _urls = _wi.git_remote_urls(_Path(root.path))
+            _remote = _wi.normalize_remote(_urls[0]) if _urls else None
+        except Exception:  # noqa: BLE001
+            _remote = None
+        return {"is_repo": True, "branch": facts.get("branch"), "head": facts.get("head"),
+                "dirty_files": facts.get("dirty_files"), "last_commit_at": facts.get("last_commit_at"),
+                "remote": _remote}
+    except Exception:  # noqa: BLE001 - git metadata is best effort
+        return None
+
+
 @project_app.command("list")
 def project_list(json_out: bool = typer.Option(False, "--json")):
     """Lista proyectos del workspace con el proyecto actual resaltado."""
@@ -771,6 +805,9 @@ def project_list(json_out: bool = typer.Option(False, "--json")):
         projects = db.query(Project).order_by(Project.updated_at.desc()).all()
         rows = []
         for project in projects:
+            _git_meta = _project_git_meta(db, project)
+            if not project.github_repo and _git_meta and _git_meta.get("remote"):
+                project.github_repo = _git_meta["remote"]
             rows.append({
                 "id": str(project.id),
                 "name": project.name,
@@ -779,6 +816,7 @@ def project_list(json_out: bool = typer.Option(False, "--json")):
                 "category": project.category.value if hasattr(project.category, "value") else str(project.category),
                 "github_repo": project.github_repo,
                 "tech_stack": project.tech_stack or [],
+                "git": _git_meta,
                 "current": bool(current_name and project.name.lower() == current_name.lower()),
             })
         if json_out:
@@ -2176,27 +2214,10 @@ def _navigator_search(db, query: str, limit: int = 8) -> dict:
 
 
 def _shell_agent_boundary(raw: str) -> dict:
-    body = raw[1:].strip()
-    if not body:
-        return {
-            "route": "agent_boundary",
-            "status": "needs_input",
-            "message": "Use @runtime task, for example: @codex inspect frontend",
-        }
-    parts = body.split(maxsplit=1)
-    runtime = parts[0].lower()
-    task = parts[1] if len(parts) > 1 else ""
-    return {
-        "route": "agent_boundary",
-        "runtime": runtime,
-        "task": task,
-        "status": "proposed",
-        "message": (
-            "Agent routing is prepared through canonical mission/runtime services; "
-            "no direct shell execution was started."
-        ),
-        "next": f'conciencia ask "{task}" --yes' if task else "conciencia runtime",
-    }
+    """Parse '@runtime task'. Delegates to the deterministic router (IW-001/002)."""
+    from app.services import shell_router
+
+    return shell_router.route_prefix_runtime(raw)
 
 
 @app.command("actions")
@@ -2239,39 +2260,94 @@ def nav_cmd(
         db.close()
 
 
+def _call_safely(fn, **overrides):
+    """Invoke a Typer-decorated handler with concrete values.
+
+    Typer handlers declare defaults as OptionInfo/ArgumentInfo objects; calling them directly
+    leaves those objects in parameters (e.g. int(limit) -> TypeError, bool(yes) -> True).
+    """
+    import inspect as _inspect
+
+    from typer.models import ArgumentInfo, OptionInfo
+
+    kwargs = {}
+    for name, param in _inspect.signature(fn).parameters.items():
+        if name in overrides:
+            kwargs[name] = overrides[name]
+        elif isinstance(param.default, (OptionInfo, ArgumentInfo)):
+            kwargs[name] = param.default.default
+    return fn(**kwargs)
+
+
+def _shell_dispatch(result: dict, json_out: bool) -> None:
+    """Dispatch a router contract to canonical CLI handlers via _call_safely (no OptionInfo leaks)."""
+    kind = result.get("kind")
+    intent = result.get("intent")
+    if kind in {"ambiguous", "unsupported", "requires_ai", "requires_authorization", "empty"}:
+        console.print(result.get("message") or "No pude interpretar la entrada.", style="yellow")
+        for suggestion in (result.get("suggestions") or [])[:5]:
+            console.print(f"  - {suggestion}")
+        return
+    if intent == "help":
+        _call_safely(actions_cmd, query=None, json_out=json_out)
+    elif intent == "search.files":
+        _call_safely(nav_cmd, query=(result.get("args") or {}).get("query", ""), json_out=json_out)
+    elif intent == "ask.mission":
+        _call_safely(ask_cmd, text=(result.get("args") or {}).get("query", ""), yes=False, json_out=json_out)
+    elif intent == "runtime.route":
+        payload = {"route": "agent_boundary", "runtime": (result.get("args") or {}).get("runtime"),
+                   "task": (result.get("args") or {}).get("task", ""), "status": "proposed",
+                   "message": result.get("message"), "next": result.get("command")}
+        if json_out:
+            _json(payload)
+        else:
+            console.print(payload["message"])
+            console.print(f"Next: {payload['next']}")
+    elif intent == "attention.list":
+        _call_safely(approvals_list, json_out=json_out)
+    elif intent == "projects.list":
+        _call_safely(project_list, json_out=json_out)
+    elif intent == "workspace.summary":
+        _call_safely(workspace_summary_cmd, ref=None, json_out=json_out)
+    elif intent == "projects.diagnose":
+        _call_safely(workspace_doctor_cmd, ref=None, json_out=json_out)
+    elif intent == "agents.status":
+        _call_safely(runtime_list, json_out=json_out)
+    elif intent == "missions.pending":
+        _call_safely(mission_list, json_out=json_out)
+    elif intent == "files.recent":
+        _call_safely(workspace_recent_cmd, json_out=json_out)
+    else:
+        command = result.get("command")
+        console.print(f"Next: {command}" if command else "No handler for this intent yet.")
+
+
 @app.command("shell")
 def shell_cmd(json_out: bool = typer.Option(False, "--json")):
-    """Shell liviano: / busca, > pregunta, @ prepara runtime, ! muestra atencion."""
+    """Shell liviano: / busca, > pregunta, @ runtime, ! atencion, ? ayuda + intents ES/EN/PT."""
     if not sys.stdin.isatty():
         console.print("conciencia shell requiere TTY interactiva. Usa nav/ask/approvals para scripts.", style="yellow")
         raise typer.Exit(1)
+    from app.services import shell_router
+
     console.print("CONCIENCIA")
     console.print("/ search  > ask  @ runtime  ! attention  ? help  q quit")
     while True:
-        raw = typer.prompt("conciencia").strip()
-        if raw in {"q", "quit", "exit"}:
+        try:
+            raw = typer.prompt("conciencia")
+        except Exception:  # noqa: BLE001 - EOF / Ctrl-C / Abort
             return
-        if raw in {"?", "help"}:
-            actions_cmd(query=None, json_out=json_out)
+        if not raw or not raw.strip():
             continue
-        if raw.startswith("/"):
-            nav_cmd(query=raw[1:].strip(), json_out=json_out)
+        if raw.strip().lower() in shell_router.QUIT_WORDS:
+            return
+        result = shell_router.route_input(raw)
+        try:
+            _shell_dispatch(result, json_out)
+        except typer.Exit:
             continue
-        if raw.startswith(">"):
-            ask_cmd(text=raw[1:].strip(), json_out=json_out)
-            continue
-        if raw.startswith("!"):
-            approvals_list(json_out=json_out)
-            continue
-        if raw.startswith("@"):
-            payload = _shell_agent_boundary(raw)
-            if json_out:
-                _json(payload)
-            else:
-                console.print(payload["message"])
-                console.print(f"Next: {payload['next']}")
-            continue
-        console.print("Unknown input. Type ? for commands.", style="yellow")
+        except Exception as exc:  # noqa: BLE001 - the shell never closes on an error
+            console.print(f"Error: {type(exc).__name__}: {exc}", style="red")
 
 
 @app.command("ask")
@@ -2479,6 +2555,17 @@ def approve(
                 raise typer.Exit(1)
             if step_index is None:
                 if len(pending) == 1:
+                    # Validate the approver identity BEFORE the interactive confirmation
+                    # prompt (fail closed; never ask "Approve?" for an unauthorized actor).
+                    actor_name = actor or os.getenv("CONCIENCIA_ACTOR")
+                    if not actor_name:
+                        console.print("Error: --actor (o CONCIENCIA_ACTOR) es requerido para aprobar/rechazar (identidad del aprobador)", style="red")
+                        raise typer.Exit(1)
+                    try:
+                        approval_service.actor_from_username(db, actor_name)
+                    except approval_service.AuthorizationError as e:
+                        console.print(f"Error: {e}", style="red")
+                        raise typer.Exit(1)
                     step_index = int(pending[0]["step_index"])
                     console.print("Mission")
                     console.print(mission.name)
@@ -2728,17 +2815,41 @@ def init_cmd(
         encoding="utf-8",
     )
 
+    registered = None
+    try:
+        from app.db_bootstrap import STATE_READY, schema_status
+        from app.services import workspace_registry
+
+        _db = _make_session()
+        try:
+            if schema_status(_db)["state"] == STATE_READY:
+                registered = workspace_registry.add_root(_db, root, label=root.name, kind="project")
+            else:
+                registered = {"error": "database not initialized; run: conciencia setup --local"}
+        finally:
+            _db.close()
+    except Exception as exc:  # noqa: BLE001 - init must not fail because of the registry
+        registered = {"error": f"{type(exc).__name__}: {exc}"}
+
     local_info = None
     if local:
         local_info = _init_local_sqlite(root, conf_dir)
 
     if json_out:
-        _json(dict(info, local_db=local_info) if local_info is not None else info)
+        payload = dict(info, workspace_root=registered)
+        if local_info is not None:
+            payload["local_db"] = local_info
+        _json(payload)
         return
     console.print(f"✅ Proyecto inicializado: [cyan]{root.name}[/cyan]")
     console.print(f"   Git: {info['git']} · Branch: {info['branch'] or '-'} · Remotes: {len(info['remotes'])}")
     console.print(f"   Stack: {', '.join(info['stack']) or 'no detectado'}")
     console.print(f"   Creado: {conf_dir}/project.yaml + context.md")
+    if isinstance(registered, dict) and registered.get("id"):
+        console.print(f"   Registered workspace root: [cyan]{registered['label']}[/cyan] ({registered['short_id']}) · project: {registered.get('project') or '-'}")
+        console.print("   Next: conciencia workspace scan")
+    elif isinstance(registered, dict) and registered.get("error"):
+        console.print(f"   Workspace root not registered: {registered['error']}", style="yellow")
     if local_info is not None:
         if local_info["ok"]:
             console.print(_t(
@@ -3068,6 +3179,43 @@ def demo_cmd(
         cost = run.cost_usd or {}
         simulated_steps = sum(1 for x in step_summary if x.get("simulated"))
 
+        # P0 #9: a completed mission must persist a verifiable deliverable, not an empty outcome.
+        deliverable_row = None
+        if run.status == "completed":
+            import hashlib as _hashlib
+            from app.models.deliverable import Deliverable, DeliverableStatus, DeliverableType
+
+            outcome = {
+                "summary": f"Simulated mission completed: {len(step_summary)} steps, {simulated_steps} simulated, 0 external calls",
+                "steps": step_summary,
+                "cost_usd": cost,
+                "simulated": True,
+                "verified": "simulated runtime (deterministic, self-reported)",
+            }
+            digest = _hashlib.sha256(json.dumps(outcome, sort_keys=True, default=str).encode()).hexdigest()
+            outcome["digest"] = "sha256:" + digest
+            mission.outcome = outcome
+            deliverable = Deliverable(
+                project_id=mission.project_id,
+                title=f"Demo report - {mission.name}"[:255],
+                description=f"Simulated mission deliverable (sha256:{digest})",
+                type=DeliverableType.REPORT,
+                status=DeliverableStatus.FINAL,
+                url=f"mission://{mission.id}",
+                external_id=digest[:16],
+                author_type="system",
+            )
+            db.add(deliverable)
+            db.flush()
+            ids = list(mission.evidence_ids or [])
+            if str(deliverable.id) not in ids:
+                ids.append(str(deliverable.id))
+            mission.evidence_ids = ids
+            db.commit()
+            db.refresh(mission)
+            deliverable_row = {"id": str(deliverable.id), "title": deliverable.title,
+                               "digest": "sha256:" + digest, "external_id": digest[:16]}
+
         summary = {
             "ok": run.status == "completed",
             "mission": {"id": str(mission.id), "ref": _mission_ref(mission), "name": mission.name,
@@ -3082,6 +3230,7 @@ def demo_cmd(
             "signals": signals,
             "evidence": evidence,
             "audit_events": audit_delta,
+            "deliverable": deliverable_row,
         }
 
         if json_out:
@@ -4453,6 +4602,1223 @@ def economics_record_external(
     except ValueError as e:
         console.print(f"Error: {e}", style="red")
         raise typer.Exit(1)
+    finally:
+        db.close()
+
+
+
+# ---------------------------------------------------------------------------
+# Intelligent Workspace P0: authorized roots, inventory, local search, diagnosis
+# ---------------------------------------------------------------------------
+
+@workspace_app.command("add")
+def workspace_add_cmd(
+    path: str = typer.Argument(..., help="Carpeta a autorizar (no se escanea nada fuera de ella)"),
+    label: Optional[str] = typer.Option(None, "--label"),
+    kind: str = typer.Option("project", "--kind", help="project|folder"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Registra una carpeta autorizada y su proyecto (idempotente)."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            row = workspace_registry.add_root(db, path, label=label, kind=kind)
+        except ValueError as e:
+            if json_out:
+                _json({"error": str(e)})
+            else:
+                console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(row)
+            return
+        state = "already registered" if row.get("existing") else "registered"
+        console.print(f"[OK] workspace root {state}: [cyan]{row['label']}[/cyan] ({row['short_id']})")
+        console.print(f"   path: {row['path']}")
+        console.print(f"   project: {row.get('project') or '-'}")
+        console.print("Next: conciencia workspace scan")
+    finally:
+        db.close()
+
+
+@workspace_app.command("list")
+def workspace_list_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Lista los roots autorizados."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        rows = workspace_registry.list_roots(db)
+        if json_out:
+            _json(rows)
+            return
+        if not rows:
+            console.print("No workspace roots. Agrega una carpeta: conciencia workspace add <path>", style="yellow")
+            return
+        table = Table(title=f"Workspace roots ({len(rows)})")
+        for col in ("ID", "Label", "Path", "Kind", "Project", "Artifacts", "Last scan"):
+            table.add_column(col, style="cyan" if col == "Label" else None)
+        for r in rows:
+            table.add_row(r["short_id"], r["label"], r["path"], r["kind"], r.get("project") or "-",
+                          str(r["artifacts"]), str(r.get("last_scanned_at") or "-"))
+        console.print(table)
+    finally:
+        db.close()
+
+
+@workspace_app.command("remove")
+def workspace_remove_cmd(
+    ref: str = typer.Argument(..., help="ID corto, label o path del root"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Revoca un root autorizado y borra su indice derivado."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            res = workspace_registry.revoke_root(db, ref)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(res)
+            return
+        console.print(f"[OK] root revoked: {res['label']} (indexed removed: {res['indexed_removed']})")
+    finally:
+        db.close()
+
+
+@workspace_app.command("scan")
+def workspace_scan_cmd(
+    ref: Optional[str] = typer.Argument(None, help="Root a escanear; vacio = todos los roots activos"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Construye/actualiza el indice local (metadatos + excerpt acotado). No ejecuta codigo del proyecto."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        if ref:
+            root = workspace_registry.find_root(db, ref)
+            if root is None:
+                console.print(f"Error: workspace root not found: {ref}", style="red")
+                raise typer.Exit(1)
+            roots = [root]
+        else:
+            roots = db.query(workspace_registry.WorkspaceRoot).filter(
+                workspace_registry.WorkspaceRoot.active.is_(True)
+            ).all()
+        if not roots:
+            console.print("No workspace roots. Agrega una carpeta: conciencia workspace add <path>", style="yellow")
+            raise typer.Exit(1)
+        reports = []
+        for root in roots:
+            try:
+                stats = workspace_registry.scan_root(db, root)
+            except ValueError as e:
+                console.print(f"Error: {e}", style="red")
+                raise typer.Exit(1)
+            reports.append({"root": root.label, "path": root.path, **stats})
+        if json_out:
+            _json({"roots": reports})
+            return
+        for r in reports:
+            flags = " (truncated)" if r.get("truncated") else ""
+            console.print(f"[OK] scanned [cyan]{r['root']}[/cyan]: {r['files']} files, {r['bytes']} bytes, "
+                          f"{r['dirs']} dirs, {r['duration_ms']} ms{flags}")
+            console.print(f"     stack: {', '.join(r.get('stack', {}).get('stacks', [])) or '-'} | "
+                          f"excluded dirs/files: {r['skipped_excluded']} | secret-like skipped: {r['skipped_secret']}")
+        console.print("Next: conciencia workspace search <query>  |  conciencia workspace summary")
+    finally:
+        db.close()
+
+
+@workspace_app.command("search")
+def workspace_search_cmd(
+    query: str = typer.Argument(..., help="Texto a buscar (nombre de archivo o contenido indexado)"),
+    project: Optional[str] = typer.Option(None, "--project", help="Filtra por proyecto/root"),
+    root_ref: Optional[str] = typer.Option(None, "--root", help="Root especifico"),
+    limit: int = typer.Option(10, "--limit", "-n", min=1, max=50),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Busqueda lexical local sobre artifacts indexados de roots activos."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            res = workspace_registry.search(db, query, project=project, root_ref=root_ref, limit=limit)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(res)
+            return
+        console.print(f"Workspace search: '{res['query']}' ({res['count']} results, backend={res['backend']})")
+        if not res["results"]:
+            console.print("Sin coincidencias. Si el indice esta vacio: conciencia workspace scan", style="yellow")
+            return
+        for i, r in enumerate(res["results"], 1):
+            console.print(f"{i}. [cyan]{r['rel_path']}[/cyan]  ({r['category']}/{r['language'] or '-'}, {r['size']} bytes)")
+            console.print(f"   {r['uri']}")
+            if r["snippet"]:
+                console.print(f"   {r['snippet'][:160]}")
+    finally:
+        db.close()
+
+
+@workspace_app.command("doctor")
+def workspace_doctor_cmd(
+    ref: Optional[str] = typer.Argument(None, help="Root; vacio = todos"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Diagnostico determinista de los roots autorizados (no modificativo)."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            report = workspace_registry.workspace_doctor(db, ref)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(report)
+            return
+        console.print(f"[bold cyan]Workspace doctor[/bold cyan] · state: {report['state']}")
+        for item in report["roots"]:
+            console.print("")
+            console.print(f"Root [cyan]{item['root']['label']}[/cyan] ({item['root']['path']}) · {item['state']}")
+            table = Table()
+            table.add_column("Check", style="cyan")
+            table.add_column("State")
+            table.add_column("Detail")
+            for c in item["checks"]:
+                table.add_row(c["name"], c["state"], c["detail"])
+            console.print(table)
+        for step in report.get("next_steps", []):
+            console.print(f"Next: {step}")
+    finally:
+        db.close()
+
+
+@workspace_app.command("summary")
+def workspace_summary_cmd(
+    ref: Optional[str] = typer.Argument(None, help="Root; vacio = todos los roots activos"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Resumen con fuentes: separa hechos observados, inferencias y datos no disponibles."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            summary = workspace_registry.workspace_summary(db, ref)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(summary)
+            return
+        obs = summary["observed"]
+        console.print("[bold cyan]Workspace summary[/bold cyan]")
+        if not obs["roots"]:
+            console.print("No roots registrados. Next: conciencia workspace add <path>", style="yellow")
+        for r in obs["roots"]:
+            console.print("")
+            console.print(f"Root [cyan]{r['label']}[/cyan] {r['path']}")
+            console.print(f"  artifacts indexed: {r['indexed_artifacts']} · last scan: {r['last_scanned_at'] or '-'}")
+            if r["git"]:
+                g = r["git"]
+                console.print(f"  git: branch {g['branch']} @ {g['head']} · dirty={g['dirty_files']} · last: {g['last_commit_subject'] or '-'}")
+            console.print(f"  stacks: {', '.join(r['stacks']) or '-'}")
+        console.print("")
+        console.print(f"Missions: total {obs['missions']['total']} · pending {obs['missions']['pending']} · {obs['missions']['by_status']}")
+        console.print(f"Deliverables: {obs['deliverables']} · signals: {obs['signals']} · evidence: {obs['evidence']}")
+        if summary["inferred"]:
+            console.print("")
+            console.print("Inferred (not observed facts):")
+            for line in summary["inferred"]:
+                console.print(f"  - {line}")
+        if summary["unavailable"]:
+            console.print("")
+            console.print("Unavailable:")
+            for line in summary["unavailable"]:
+                console.print(f"  - {line}")
+        console.print("")
+        console.print("Sources:")
+        for sref in summary["sources"][:12]:
+            console.print(f"  - {sref['kind']}: {sref['ref']}")
+    finally:
+        db.close()
+
+
+
+@workspace_app.command("recent")
+def workspace_recent_cmd(
+    limit: int = typer.Option(10, "--limit", "-n", min=1, max=50),
+    root_ref: Optional[str] = typer.Option(None, "--root"),
+    project: Optional[str] = typer.Option(None, "--project", help="Filtra por proyecto/root (label)"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Archivos indexados mas recientes (por mtime) en roots activos."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            rref = root_ref
+            if rref is None and project:
+                _match = None
+                for _r in workspace_registry.list_roots(db):
+                    _names = {( _r.get("project") or "").lower(), (_r.get("label") or "").lower()}
+                    if project.lower() in _names:
+                        _match = _r
+                        break
+                rref = _match["short_id"] if _match else "__no_match__"
+            res = workspace_registry.recent_artifacts(db, limit=limit, root_ref=rref)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(res)
+            return
+        if not res["items"]:
+            console.print("Sin archivos indexados. Next: conciencia workspace scan", style="yellow")
+            return
+        table = Table(title=f"Recent files ({res['count']})")
+        for col in ("Modified", "File", "Category", "Size"):
+            table.add_column(col, style="cyan" if col == "File" else None)
+        for it in res["items"]:
+            table.add_row(str(it.get("mtime") or "-")[:19], it["rel_path"], str(it.get("category") or "-"), str(it["size"]))
+        console.print(table)
+    finally:
+        db.close()
+
+
+@workspace_app.command("export")
+def workspace_export_cmd(
+    out: Optional[str] = typer.Option(None, "--out", help="Archivo de salida JSON (sin --out imprime JSON)"),
+    sections: Optional[str] = typer.Option(None, "--sections", help="Subconjunto separado por comas (ej: projects,context_packs)"),
+):
+    """Exporta un Workspace Manifest portable v1 (excluye secretos por construccion)."""
+    from app.services import workspace_manifest
+
+    db = _make_session()
+    try:
+        _sections = [x.strip() for x in sections.split(',') if x.strip()] if sections else None
+        manifest = workspace_manifest.export_manifest(db, path=out, sections=_sections)
+        if out:
+            payload = manifest["payload"]
+            console.print(f"[OK] manifest escrito: {out} (v{manifest['manifest_version']} · projects={len(payload.get('projects', []))} · workspaces={len(payload.get('workspaces', []))} · secrets_excluded={manifest['secrets_excluded']})")
+        else:
+            _json(manifest)
+    finally:
+        db.close()
+
+
+@workspace_app.command("import")
+def workspace_import_cmd(
+    file: str = typer.Argument(..., help="Archivo manifest JSON de `conciencia workspace export`"),
+    apply: bool = typer.Option(False, "--apply", help="Aplicar cambios (sin esto: solo preview)"),
+    sections: Optional[str] = typer.Option(None, "--sections", help="Subconjunto separado por comas"),
+    remap: Optional[str] = typer.Option(None, "--remap", help="Remapeo de rutas OLD=NEW[,OLD2=NEW2]"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Importa un Workspace Manifest: preview por defecto; --apply aplica (nunca sobrescribe ajustes existentes)."""
+    from app.services import workspace_manifest
+
+    db = _make_session()
+    try:
+        try:
+            manifest = json.loads(Path(file).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            console.print(f"Error leyendo manifest: {exc}", style="red")
+            raise typer.Exit(1)
+        try:
+            _sections = [x.strip() for x in sections.split(',') if x.strip()] if sections else None
+            _remap = {}
+            if remap:
+                for pair in remap.split(','):
+                    if '=' in pair:
+                        old_p, new_p = pair.split('=', 1)
+                        _remap[old_p.strip()] = new_p.strip()
+            result = workspace_manifest.import_manifest(db, manifest, apply=apply, remap=_remap or None, sections=_sections)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(result)
+            return
+        ws = result["workspaces"]
+        console.print(f"Workspaces: new={len(ws['new'])} existing={len(ws['existing'])} missing_path={len(ws['missing_path'])}")
+        console.print(f"Projects: new={len(result['projects']['new'])} existing={len(result['projects']['existing'])}")
+        console.print(f"Settings: new={len(result['settings']['new'])} existing={len(result['settings']['existing'])}")
+        console.print(f"Context packs: new={len(result['context_packs']['new'])} existing={len(result['context_packs']['existing'])}")
+        if apply:
+            console.print(f"[OK] applied: {result.get('created')}")
+        else:
+            console.print("Preview only. Aplicar con: conciencia workspace import <file> --apply")
+    finally:
+        db.close()
+
+
+connect_app = typer.Typer(help="Conciencia Connect: identidad local del dispositivo y estado de sync (sin cuentas ni red en este build).")
+sync_app = typer.Typer(help="Sync preview local-only (no sube nada; Hub remoto no disponible en este build).")
+schedule_app = typer.Typer(help="Conciencia Scheduler: trabajo local deterministico (sin LLM ni red).")
+app.add_typer(connect_app, name="connect")
+app.add_typer(sync_app, name="sync")
+app.add_typer(schedule_app, name="schedule")
+
+
+@connect_app.command("status")
+def connect_status_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Estado local de Connect: dispositivo, policies de workspaces y disponibilidad de Hub."""
+    from app.services import device_identity, workspace_registry
+
+    db = _make_session()
+    try:
+        devices = device_identity.list_devices(db)
+        roots = workspace_registry.list_roots(db)
+        payload = {
+            "remote": {"configured": False, "status": "not_available",
+                       "note": "Workspace Hub accounts/sync are design-only (docs/product/CONCIENCIA_CONNECT_CONTRACTS.md)"},
+            "device": devices[0] if devices else None,
+            "devices_active": len(devices),
+            "workspaces": [{"label": r["label"], "uid": r.get("uid"), "policy": r.get("policy", "local-only")} for r in roots],
+        }
+        if json_out:
+            _json(payload)
+            return
+        dev = payload["device"]
+        console.print(f"Connect: local-only \u00b7 remote={payload['remote']['status']}")
+        console.print(f"Device: {dev['name'] + ' ' + dev['fingerprint'] if dev else 'none (run: conciencia connect login-device)'}")
+        for w in payload["workspaces"]:
+            console.print(f"  - {w['label']} \u00b7 policy={w['policy']} \u00b7 uid={w['uid']}")
+    finally:
+        db.close()
+
+
+@connect_app.command("devices")
+def connect_devices_cmd(
+    name: Optional[str] = typer.Option(None, "--name", help="Nombre del dispositivo si hay que crearlo"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Lista (o crea si no existe) la identidad local del dispositivo."""
+    from app.services import device_identity
+
+    db = _make_session()
+    try:
+        first = device_identity.ensure_device(db, name=name)
+        rows = device_identity.list_devices(db)
+        if json_out:
+            _json({"device": first, "devices": rows})
+            return
+        console.print(f"Active local device: [cyan]{first['fingerprint']}[/cyan] ({first['name']})")
+        for d in rows:
+            console.print(f"  - {d['fingerprint']} {d['name']} revoked_at={d['revoked_at'] or '-'}")
+    finally:
+        db.close()
+
+
+@connect_app.command("logout")
+def connect_logout_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Desconecta este dispositivo (revoca la identidad local). No toca ningun servicio remoto."""
+    from app.services import device_identity
+
+    db = _make_session()
+    try:
+        try:
+            row = device_identity.revoke_device(db)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json({"revoked": row, "remote": "not_configured"})
+            return
+        console.print(f"[OK] local device revoked: {row['fingerprint']} (no remote service touched)")
+    finally:
+        db.close()
+
+
+@connect_app.command("login")
+def connect_login_cmd():
+    """No disponible en este build: las cuentas remotas son diseno (Workspace Hub)."""
+    console.print("Remote accounts are not available in this build (design only: docs/product/CONCIENCIA_CONNECT_CONTRACTS.md).", style="yellow")
+    console.print("Local device identity: conciencia connect devices")
+    raise typer.Exit(1)
+
+
+@sync_app.command("preview")
+def sync_preview_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Preview de lo que un futuro sync subiria (solo metadatos del manifest; nunca archivos ni secretos)."""
+    from app.services import workspace_manifest
+
+    db = _make_session()
+    try:
+        manifest = workspace_manifest.build_manifest(db)
+        payload = manifest["payload"]
+        preview = {
+            "remote": "not_configured",
+            "would_upload": {
+                "workspaces": [{"label": w["label"], "uid": w.get("uid"), "policy": w.get("policy")} for w in payload["workspaces"]],
+                "projects": [p["name"] for p in payload["projects"]],
+                "settings_keys": sorted(payload["settings"].keys()),
+                "context_packs": [p["title"] for p in payload["context_packs"]],
+            },
+            "counts": {"workspaces": len(payload["workspaces"]), "projects": len(payload["projects"]),
+                       "settings": len(payload["settings"]), "context_packs": len(payload["context_packs"])},
+            "never_uploaded_by_default": ["file contents", "index excerpts", "secrets", ".env", "git credentials"],
+            "uploaded": False,
+        }
+        if json_out:
+            _json(preview)
+            return
+        console.print("Sync preview (local-only, nothing uploaded; remote=not_configured)")
+        for k, v in preview["counts"].items():
+            console.print(f"  {k}: {v}")
+        console.print("Never uploaded by default: " + ", ".join(preview["never_uploaded_by_default"]))
+    finally:
+        db.close()
+
+
+@workspace_app.command("policy")
+def workspace_policy_cmd(
+    ref: str = typer.Argument(..., help="Root id/label/path"),
+    policy: str = typer.Argument(..., help="local-only | connected | synchronized"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Define la politica local del workspace (local-only | connected | synchronized). Sin red."""
+    from app.services import workspace_registry
+
+    db = _make_session()
+    try:
+        try:
+            row = workspace_registry.set_policy(db, ref, policy)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(row)
+            return
+        console.print(f"[OK] {row['label']} policy={row['policy']}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("add")
+def schedule_add_cmd(
+    kind: str = typer.Option("workspace.maintenance", "--kind", help="workspace.maintenance | workspace.rescan | workspace.diagnose"),
+    interval_minutes: int = typer.Option(60, "--every", help="Intervalo en minutos (>=5)"),
+    name: Optional[str] = typer.Option(None, "--name"),
+    root_ref: Optional[str] = typer.Option(None, "--root"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Crea un schedule local deterministico (se ejecuta con: conciencia schedule run <ref>)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            row = scheduler_service.create_schedule(db, kind=kind, interval_minutes=interval_minutes, root_ref=root_ref, name=name)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(row)
+            return
+        console.print(f"[OK] schedule {row['ref']} {row['kind']} every {row['interval_minutes']}m")
+    finally:
+        db.close()
+
+
+@schedule_app.command("list")
+def schedule_list_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Lista schedules locales."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        rows = scheduler_service.list_schedules(db)
+        if json_out:
+            _json(rows)
+            return
+        if not rows:
+            console.print("No schedules. Crear con: conciencia schedule add", style="yellow")
+            return
+        table = Table(title=f"Schedules ({len(rows)})")
+        for col in ("Ref", "Name", "Kind", "Every", "Paused", "Last run", "Next run"):
+            table.add_column(col, style="cyan" if col == "Name" else None)
+        for r in rows:
+            table.add_row(r["ref"], r["name"], r["kind"], f"{r['interval_minutes']}m", str(r["paused"]),
+                          str(r["last_run_at"] or "-"), str(r["next_run_at"] or "-"))
+        console.print(table)
+    finally:
+        db.close()
+
+
+@schedule_app.command("run")
+def schedule_run_cmd(ref: str = typer.Argument(..., help="Schedule id/ref"), json_out: bool = typer.Option(False, "--json")):
+    """Ejecuta un schedule ahora (deterministico: scan incremental + diagnostico + resumen)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            run = scheduler_service.run_schedule(db, ref)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        if json_out:
+            _json(run)
+            return
+        console.print(f"[{run['status']}] schedule run {run['id'][:8]}")
+        for root in (run.get("stats") or {}).get("roots", []):
+            console.print(f"  - {root.get('label')}: modified={root.get('modified_detected', '-')} doctor={root.get('doctor_state', '-')}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("pause")
+def schedule_pause_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Pausa un schedule (no ejecuta hasta resume)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            row = scheduler_service.pause_schedule(db, ref)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        _json(row) if json_out else console.print(f"[OK] paused {row['ref']}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("resume")
+def schedule_resume_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Reanuda un schedule pausado."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            row = scheduler_service.resume_schedule(db, ref)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        _json(row) if json_out else console.print(f"[OK] resumed {row['ref']}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("history")
+def schedule_history_cmd(limit: int = typer.Option(10, "--limit", "-n"), json_out: bool = typer.Option(False, "--json")):
+    """Historial de ejecuciones del scheduler local."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        rows = scheduler_service.history(db, limit=limit)
+        if json_out:
+            _json(rows)
+            return
+        if not rows:
+            console.print("Sin ejecuciones.", style="yellow")
+            return
+        for r in rows:
+            console.print(f"{r['started_at']} {r['status']} {r['schedule_id'][:8]} {r['stats'].get('summary', {})}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("remove")
+def schedule_remove_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Elimina un schedule (cancela futuras ejecuciones)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        try:
+            row = scheduler_service.remove_schedule(db, ref)
+        except ValueError as exc:
+            console.print(f"Error: {exc}", style="red")
+            raise typer.Exit(1)
+        _json(row) if json_out else console.print(f"[OK] removed {row['ref']}")
+    finally:
+        db.close()
+
+
+@app.command("home")
+def home_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Daily workspace intelligence brief (Rich UI; deterministic; --json for scripts)."""
+    from rich.panel import Panel
+
+    from app.services import workspace_intelligence
+
+    db = _make_session()
+    try:
+        brief = workspace_intelligence.daily_brief(db, cwd=os.getcwd())
+        if json_out:
+            _json(brief)
+            return
+        st = brief["state"]
+        conn = brief.get("connect") or {}
+        dev = conn.get("device") or {}
+        header = (f"Conciencia {CLI_VERSION}  |  {st['status']}  |  roots {st['roots']}  |  "
+                  f"artifacts {st['artifacts']}  |  packs {brief.get('context_packs', 0)}")
+        console.print(Panel.fit(header, title="conciencia home"))
+        dev_txt = ((dev.get("name", "device") + " " + (dev.get("fingerprint") or "")[:8]) if dev
+                   else "none (conciencia connect devices)")
+        devices_count = brief.get("devices_count", 0)
+        console.print(f"[bold]Device[/bold] {dev_txt} (devices={devices_count})  |  Connect remote: {conn.get('remote', 'not_available')}")
+        backups = brief.get("backups") or {}
+        latest_b = backups.get("latest") or {}
+        if latest_b:
+            console.print(f"[bold]Backup[/bold] count={backups.get('count')} latest={latest_b.get('id')} "
+                          f"at={latest_b.get('created_at')} encrypted={latest_b.get('encrypted')} portable={latest_b.get('portable')}")
+        else:
+            console.print("[bold]Backup[/bold] none (conciencia backup create --portable)")
+        sync = brief.get("sync") or {}
+        console.print(f"[bold]Sync[/bold] state={sync.get('state')} last={sync.get('last_sync_at') or '-'} remote={sync.get('remote') or '-'}")
+        cur = brief.get("current_project") or {}
+        console.print(f"[bold]Current project[/bold] {cur.get('name', '-')}")
+        policies = conn.get("policies") or []
+        if policies:
+            ws_table = Table(title="Workspaces")
+            ws_table.add_column("Label", style="cyan")
+            ws_table.add_column("Policy")
+            for pol in policies:
+                ws_table.add_row(str(pol.get("label")), str(pol.get("policy")))
+            console.print(ws_table)
+        for g in (brief.get("related_projects") or [])[:5]:
+            console.print(f"  related: {g.get('remote')} -> {', '.join(g.get('labels') or [])}")
+        pend = brief.get("pending") or {}
+        console.print(f"[bold]Pending[/bold] approvals={pend.get('approvals', 0)} active_missions={pend.get('active_missions', 0)}")
+        planned = brief.get("missions_planned") or []
+        completed = brief.get("missions_completed") or []
+        if planned:
+            console.print("[bold]Planned[/bold]")
+            for m in planned[:5]:
+                console.print(f"  - {m.get('ref', '-')} {m.get('status', ''):<16} {m.get('name', '')}".rstrip())
+        if completed:
+            console.print("[bold]Completed[/bold]")
+            for m in completed[:5]:
+                console.print(f"  - {m.get('ref', '-')} {m.get('status', ''):<16} {m.get('name', '')}".rstrip())
+        audits = brief.get("recent_audits") or []
+        if audits:
+            console.print("[bold]Recent audits[/bold]")
+            for a in audits[:3]:
+                console.print(f"  - {a.get('ref', '-')} {a.get('status', '')} {a.get('name', '')} ({a.get('created_at') or '-'})")
+        deliverables = brief.get("recent_deliverables") or []
+        if deliverables:
+            console.print("[bold]Deliverables[/bold]")
+            for d in deliverables[:3]:
+                console.print(f"  - {d.get('status')} {d.get('type')}: {d.get('title')} ext={d.get('external_id') or '-'}")
+        diag = brief.get("diagnostics") or []
+        if diag:
+            console.print("[bold]Diagnostics[/bold] " + " | ".join(f"{d['root']}={d['state']}" for d in diag[:6]))
+        for rc in (brief.get("recent_changes") or [])[:5]:
+            console.print(f"  recent: {rc.get('rel_path')} ({rc.get('mtime')})")
+        console.print(f"[bold]Runtimes[/bold] {brief.get('runtimes', '-')}")
+        for up in (brief.get("upcoming_maintenance") or [])[:3]:
+            console.print(f"  maintenance: {up.get('kind')} ({up.get('ref')}) next={up.get('next_run_at')}")
+        if brief.get("recommended_actions"):
+            console.print("[bold]Quick actions[/bold]")
+            for act in brief["recommended_actions"][:5]:
+                console.print(f"  - {act.get('action')} [{act.get('source')}]")
+        console.print("Quick: conciencia workspace scan | conciencia workspace doctor | conciencia home --json")
+    finally:
+        db.close()
+
+
+@workspace_app.command("insights")
+def workspace_insights_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Workspace intelligence: remotes relacionados, duplicados, inactivos, virtualenvs, recomendaciones."""
+    from app.services import workspace_intelligence
+
+    db = _make_session()
+    try:
+        res = workspace_intelligence.workspace_insights(db)
+        if json_out:
+            _json(res)
+            return
+        obs = res["observed"]
+        console.print(f"Roots: {len(obs['roots'])} \u00b7 related_groups={len(obs['related_groups'])} \u00b7 duplicates={len(obs['duplicates'])} \u00b7 inactive={len(obs['inactive'])}")
+        for g in obs["related_groups"]:
+            console.print(f"  related: {g['remote']} -> {g['labels']}")
+        for rec in res["recommendations"][:8]:
+            console.print(f"  recommendation: {rec}")
+    finally:
+        db.close()
+
+
+@workspace_app.command("discover")
+def workspace_discover_cmd(
+    path: str = typer.Option(..., "--path", help="Directorio a inspeccionar (solo hijos directos; opt-in)"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Discovery opt-in de carpetas candidatas (preview read-only antes de autorizar indexacion)."""
+    from app.services import workspace_intelligence
+
+    try:
+        res = workspace_intelligence.discover_candidates(path)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(res)
+        return
+    if not res["candidates"]:
+        console.print("No candidates found (need manifest markers in direct subfolders).", style="yellow")
+        return
+    table = Table(title=f"Candidates under {res['base']}")
+    for col in ("Name", "Purpose", "Stacks", "Files~", "Size~"):
+        table.add_column(col, style="cyan" if col == "Name" else None)
+    for cand in res["candidates"]:
+        table.add_row(cand["name"], cand["purpose"], ",".join(cand["stacks"]), str(cand["files_estimate"]), str(cand["size_estimate_bytes"]))
+    console.print(table)
+    console.print("Index explicitly with: conciencia workspace add <path>")
+
+
+@schedule_app.command("run-due")
+def schedule_run_due_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Ejecuta schedules vencidos (idempotente por periodo; recupera runs interrumpidos)."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        res = scheduler_service.run_due(db)
+        if json_out:
+            _json(res)
+            return
+        console.print(f"run-due: ran={len(res['ran'])} skipped={len(res['skipped'])} interrupted_recovered={res['interrupted_recovered']}")
+        for item in res["ran"]:
+            console.print(f"  ran {item['ref']} status={item['status']}")
+        for item in res["skipped"]:
+            console.print(f"  skipped {item['ref']}: {item['reason']}")
+    finally:
+        db.close()
+
+
+@schedule_app.command("install")
+def schedule_install_cmd(
+    ref: str = typer.Argument(..., help="Schedule ref"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Muestra (NO instala) el comando del scheduler nativo para este schedule."""
+    from app.services import scheduler_service
+
+    db = _make_session()
+    try:
+        srow = scheduler_service.find_schedule(db, ref)
+        if srow is None:
+            console.print(f"Error: schedule not found: {ref}", style="red")
+            raise typer.Exit(1)
+        every = int(srow.interval_minutes or 60)
+        short = str(srow.id)[:8]
+        lines = {
+            "windows_schtasks": 'schtasks /Create /SC MINUTE /MO ' + str(every) + ' /TN "Conciencia' + chr(92) + srow.name + '" /TR "conciencia schedule run ' + short + '"',
+            "cron": f"*/{every} * * * * conciencia schedule run {short} >> ~/.conciencia/scheduler.log 2>&1",
+            "launchd_start_interval_seconds": every * 60,
+        }
+        payload = {"installed": False, "schedule": short,
+                   "note": "printing only: this command never registers OS tasks (explicit owner consent required)",
+                   "commands": lines}
+        if json_out:
+            _json(payload)
+            return
+        console.print("NOT installed (print only). OS scheduler command lines:")
+        for k, v in lines.items():
+            console.print(f"  {k}: {v}")
+    finally:
+        db.close()
+
+
+backup_app = typer.Typer(help="Backups locales verificados de la base SQLite (Phase D).")
+restore_app = typer.Typer(help="Restauracion verificada desde backup (preview por defecto).")
+app.add_typer(backup_app, name="backup")
+app.add_typer(restore_app, name="restore")
+
+
+def _read_secret(prompt_label: str, use_stdin: bool, confirm: bool = False) -> Optional[str]:
+    """Lee una passphrase sin eco (prompt oculto) o desde stdin. Nunca por argumento de proceso."""
+    import sys
+
+    if use_stdin:
+        value = (sys.stdin.readline() or "").strip()
+        if not value:
+            raise typer.BadParameter("stdin no entrego ninguna passphrase")
+        return value
+    if not sys.stdin.isatty():
+        raise typer.BadParameter("se requiere passphrase: usar --passphrase-stdin o terminal interactivo")
+    value = typer.prompt(prompt_label, hide_input=True, confirmation_prompt=confirm)
+    return value or None
+
+
+def _ask_passphrase_and_call(fn, ref: str, secret: Optional[str], attempts: int = 3):
+    """Interactive passphrase prompt for encrypted backups: up to `attempts` tries, hidden input."""
+    from app.services import backup_service  # noqa: F401  (imported for clarity of the raising fn)
+
+    last: Optional[Exception] = None
+    for i in range(attempts):
+        candidate = secret if (secret is not None and i == 0) else _read_secret("Passphrase del backup", False)
+        try:
+            return fn(ref, passphrase=candidate)
+        except ValueError as exc:
+            last = exc
+            msg = str(exc).lower()
+            if "invalid passphrase" in msg or "corrupted" in msg:
+                if i + 1 < attempts:
+                    console.print(f"Passphrase incorrecta o backup corrupto (intento {i + 1}/{attempts})", style="yellow")
+                continue
+            raise
+    if last is not None:
+        raise last
+    raise ValueError("could not verify the backup: no passphrase provided")
+
+
+@backup_app.command("create")
+def backup_create_cmd(
+    include_reports: bool = typer.Option(False, "--include-reports", help="Incluir reportes/entregables JSON"),
+    portable: bool = typer.Option(False, "--portable", help="Excluir secretos e identidad del dispositivo"),
+    encrypt: bool = typer.Option(False, "--encrypt", help="Cifrar DB+reportes juntos (pide passphrase sin eco)"),
+    use_stdin: bool = typer.Option(False, "--passphrase-stdin", help="Leer la passphrase de stdin (scripts)"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Crea un backup local de la DB SQLite (atomico, nombre unico, sha256)."""
+    from app.services import backup_service
+
+    secret = None
+    if encrypt or use_stdin:
+        secret = _read_secret("Passphrase de cifrado", use_stdin, confirm=True)
+    try:
+        meta = backup_service.create_backup(include_reports=include_reports, portable=portable, passphrase=secret)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(meta)
+        return
+    console.print(f"[OK] backup {meta['id']} sha256={meta['sha256'][:16]}... size={meta['size_bytes']} counts={meta['counts']}")
+
+
+@backup_app.command("list")
+def backup_list_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Lista backups locales."""
+    from app.services import backup_service
+
+    rows = backup_service.list_backups()
+    if json_out:
+        _json(rows)
+        return
+    if not rows:
+        console.print("No backups. Crear con: conciencia backup create", style="yellow")
+        return
+    for back in rows:
+        console.print(f"{back.get('id')} {back.get('created_at')} sha256={str(back.get('sha256'))[:12]} size={back.get('size_bytes')}")
+
+
+@backup_app.command("verify")
+def backup_verify_cmd(
+    ref: str = typer.Argument(...),
+    use_stdin: bool = typer.Option(False, "--passphrase-stdin"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Verifica sha256 + integrity_check + tablas nucleo del backup."""
+    from app.services import backup_service
+
+    secret = _read_secret("Passphrase", use_stdin) if use_stdin else None
+    try:
+        if use_stdin or secret is not None:
+            res = backup_service.verify_backup(ref, passphrase=secret)
+        else:
+            try:
+                res = backup_service.verify_backup(ref)
+            except ValueError as exc:
+                if "encrypted" in str(exc):
+                    res = _ask_passphrase_and_call(backup_service.verify_backup, ref, None)
+                else:
+                    raise
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(res)
+        return
+    console.print(f"verify {res['backup']}: ok={res['ok']} checks={res['checks']}")
+    if not res["ok"]:
+        raise typer.Exit(1)
+
+
+@restore_app.command("preview")
+def restore_preview_cmd(ref: str = typer.Argument(...), json_out: bool = typer.Option(False, "--json")):
+    """Muestra que haria el restore (no modifica nada)."""
+    from app.services import backup_service
+
+    try:
+        res = backup_service.restore_preview(ref)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(res)
+        return
+    console.print(f"restore preview: backup={res['backup'].get('id')} -> {res['target_db']}")
+    console.print(f"  current={res['current_counts']}")
+    console.print(f"  backup ={res['backup_counts']}")
+    console.print("Preview only. Aplicar con: conciencia restore apply <ref>")
+
+
+@restore_app.command("apply")
+def restore_apply_cmd(
+    ref: str = typer.Argument(...),
+    use_stdin: bool = typer.Option(False, "--passphrase-stdin"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Restaura el backup sobre la DB actual (crea antes un safety backup automatico)."""
+    from app.services import backup_service
+
+    secret = _read_secret("Passphrase", use_stdin) if use_stdin else None
+    try:
+        if use_stdin or secret is not None:
+            res = backup_service.restore_apply(ref, passphrase=secret)
+        else:
+            try:
+                res = backup_service.restore_apply(ref)
+            except ValueError as exc:
+                if "encrypted" in str(exc):
+                    res = _ask_passphrase_and_call(backup_service.restore_apply, ref, None)
+                else:
+                    raise
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(res)
+        return
+    console.print(f"[OK] restored {res['backup']} -> {res['target_db']} (safety backup: {res.get('safety_backup')})")
+
+
+@workspace_app.command("audit")
+def workspace_audit_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Workspace Audit como mision determinista canonica (Mission->Workflow->Run->Deliverable, sin LLM, costo 0)."""
+    from app.models.deliverable import Deliverable
+    from app.models.mission import Mission
+    from app.services import mission_service
+
+    db = _make_session()
+    try:
+        # Stable, non-colliding name: derive the counter from existing audit missions (no duplicates).
+        existing = db.query(Mission).filter(Mission.type == "workspace-audit").count()
+        audit_name = f"Workspace Audit {existing + 1:03d}"
+        mission = mission_service.create_mission(
+            db, name=audit_name,
+            objective="Deterministic workspace audit (inventory, diagnostics, recommendations) with no LLM",
+            type="workspace-audit", runtime="generic",
+        )
+        mission = mission_service.plan_mission(db, mission)
+        run = mission_service.run_mission(db, mission)
+        db.refresh(run)
+        db.refresh(mission)
+        deliverable = db.query(Deliverable).order_by(Deliverable.created_at.desc()).first()
+        if deliverable is not None and str(deliverable.id) not in (mission.evidence_ids or []):
+            mission.evidence_ids = list(mission.evidence_ids or []) + [str(deliverable.id)]
+            db.commit()
+        report_path = getattr(deliverable, "url", None) if deliverable else None
+        raw_cost = run.cost_usd if isinstance(run.cost_usd, dict) else {}
+        total_cost = float(raw_cost.get("total") or 0.0)
+        payload = {"mission": {"id": str(mission.id), "ref": _mission_ref(mission), "status": mission.status,
+                               "type": mission.type, "name": mission.name,
+                               "evidence_ids": list(mission.evidence_ids or [])},
+                   "run": {"id": str(run.id), "status": run.status, "error": run.error,
+                           "cost_usd": total_cost, "cost": raw_cost, "simulated": False,
+                           "runtime": getattr(run, "runtime", None)},
+                   "deliverable": ({"id": str(deliverable.id), "title": deliverable.title,
+                                    "external_id": deliverable.external_id, "status": deliverable.status,
+                                    "report_path": report_path} if deliverable else None)}
+        if json_out:
+            _json(payload)
+            if run.status != "completed":
+                raise typer.Exit(1)
+            return
+        console.print(f"Workspace Audit: mission {_mission_ref(mission)} status={mission.status} run={run.status} error={run.error or '-'}")
+        console.print(f"  name: {mission.name}  |  llm cost: ${total_cost:.4f} (deterministic, simulated=false)")
+        if deliverable is not None:
+            console.print(f"  deliverable: {deliverable.title} external_id={deliverable.external_id}")
+            if report_path:
+                console.print(f"  report: {report_path}")
+        if mission.evidence_ids:
+            console.print(f"  evidence: {', '.join(str(e) for e in mission.evidence_ids)}")
+        if run.status != "completed":
+            raise typer.Exit(1)
+    finally:
+        db.close()
+
+
+@mcp_app.command("serve")
+def mcp_serve_cmd():
+    """Servidor MCP local por STDIO (solo lectura; sin puertos, sin API keys, sin cuenta)."""
+    from app.services import mcp_server
+
+    code = mcp_server.serve(session_factory=_make_session)
+    raise typer.Exit(code)
+
+
+@mcp_app.command("serve-http")
+def mcp_serve_http_cmd(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind address (loopback by default)"),
+    port: int = typer.Option(8765, "--port", help="TCP port"),
+):
+    """Gateway MCP Streamable HTTP local (solo lectura, bearer token, sin shell ni archivos arbitrarios)."""
+    from app.services import mcp_http
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print(f"[WARN] bind no-loopback solicitado: {host} (exponer requiere red/proxy propios)", style="yellow")
+    try:
+        token_file = mcp_http.token_path()
+        mcp_http.load_token(create=True)
+        console.print(f"[OK] token del gateway: {token_file} (contenido no se muestra)")
+        console.print(f"[OK] tools read-only: {', '.join(mcp_http.READ_ONLY_TOOLS)}")
+        code = mcp_http.serve_http(_make_session, host=host, port=port)
+    except OSError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    raise typer.Exit(code)
+
+
+@mcp_app.command("token-create")
+def mcp_token_create_cmd(
+    label: str = typer.Option("token", "--label", help="Etiqueta para identificar el token"),
+    tools: str = typer.Option("", "--tools", help="Lista separada por comas (por defecto: todas las read-only)"),
+    kind: str = typer.Option("mcp", "--kind", help="Tipo de token: mcp (herramientas) o hub (solo dashboard)"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Crea un token individual (mcp con alcance por herramienta, o hub para el dashboard). Valor visible UNA vez."""
+    from app.services import mcp_http
+
+    scope = [t.strip() for t in tools.split(",") if t.strip()] or None
+    try:
+        row = mcp_http.create_token(label, scope, kind=kind)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    if json_out:
+        _json(row)
+        return
+    console.print(f"[OK] token {row['id']} ({row['label']}) kind={row.get('kind', 'mcp')} tools={','.join(row['tools']) or '-'}")
+    console.print(f"     valor (solo se muestra ahora): {row['token']}")
+
+
+@mcp_app.command("token-list")
+def mcp_token_list_cmd(json_out: bool = typer.Option(False, "--json")):
+    """Lista tokens MCP (sin hashes ni valores)."""
+    from app.services import mcp_http
+
+    rows = mcp_http.list_tokens()
+    if json_out:
+        _json(rows)
+        return
+    if not rows:
+        console.print("Sin tokens individuales (el token legacy del gateway sigue disponible).", style="yellow")
+        return
+    for row in rows:
+        state = "revoked" if row.get("revoked_at") else "active"
+        console.print(f"{row['id']} {row['label']:<20} kind={str(row.get('kind') or 'mcp'):<4} {state:<8} tools={','.join(row.get('tools') or []) or '-'}")
+
+
+@mcp_app.command("token-revoke")
+def mcp_token_revoke_cmd(ref: str = typer.Argument(..., help="id del token o etiqueta")):
+    """Revoca un token individual (invalida el acceso de inmediato)."""
+    from app.services import mcp_http
+
+    try:
+        row = mcp_http.revoke_token(ref)
+    except ValueError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    console.print(f"[OK] token {row['id']} revocado en {row.get('revoked_at')}")
+
+
+@mcp_app.command("audit")
+def mcp_audit_cmd(
+    limit: int = typer.Option(50, "--limit"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Ultimas llamadas al gateway MCP HTTP (token, herramienta, estado, duracion)."""
+    from app.services import mcp_http
+
+    rows = mcp_http.audit_log(limit=limit)
+    if json_out:
+        _json(rows)
+        return
+    if not rows:
+        console.print("Sin registros de auditoria MCP.", style="yellow")
+        return
+    for row in rows[-limit:]:
+        console.print(f"{row.get('ts')} {row.get('token')} {row.get('tool') or '-':<18} "
+                      f"status={row.get('status')} {row.get('duration_ms')}ms")
+
+
+@app.command("hub")
+def hub_cmd(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind address (loopback por defecto)"),
+    port: int = typer.Option(8791, "--port", help="Puerto TCP"),
+):
+    """Workspace Hub local read-only: dashboard HTML + /api/hub/overview con datos reales (bearer token)."""
+    from app.services import hub_server, mcp_http
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print(f"[WARN] bind no-loopback solicitado: {host}", style="yellow")
+    try:
+        mcp_http.load_token(create=True)
+        console.print(f"[OK] hub en http://{host}:{port}/  (token: {mcp_http.token_path()} / mcp token-create)")
+        code = hub_server.serve_http(_make_session, host=host, port=port)
+    except OSError as exc:
+        console.print(f"Error: {exc}", style="red")
+        raise typer.Exit(1)
+    raise typer.Exit(code)
+
+
+@workspace_app.command("onboard")
+def workspace_onboard_cmd(
+    path: str = typer.Argument(..., help="Carpeta del proyecto a analizar (solo lectura, no ejecuta nada)"),
+    out: Optional[str] = typer.Option(None, "--out", help="Guardar reporte markdown en este archivo"),
+    context_pack: bool = typer.Option(True, "--context-pack/--no-context-pack", help="Persistir un ContextPack local del onboarding"),
+    json_out: bool = typer.Option(False, "--json"),
+):
+    """Reporte de onboarding read-only: stack, manifiestos, arquitectura, config, tests, seguridad."""
+    from app.services import workspace_onboarding
+
+    db = _make_session()
+    try:
+        try:
+            report = workspace_onboarding.build_onboarding_report(db, path)
+        except ValueError as e:
+            console.print(f"Error: {e}", style="red")
+            raise typer.Exit(1)
+        pack = None
+        if context_pack:
+            try:
+                pack = workspace_onboarding.persist_context_pack(db, report)
+                report["context_pack"] = pack
+            except Exception as exc:  # noqa: BLE001 - onboarding must not fail on the DB write
+                report["warnings"] = list(report.get("warnings") or []) + [f"context pack not saved: {type(exc).__name__}"]
+        if json_out:
+            _json(report)
+            return
+        markdown = workspace_onboarding.render_onboarding_markdown(report)
+        if out:
+            Path(out).write_text(markdown, encoding="utf-8")
+            console.print(f"[OK] onboarding report written: {out}")
+        else:
+            console.print(markdown)
+        if pack:
+            console.print(f"Context pack: {pack['id']} ({pack['title']})")
     finally:
         db.close()
 

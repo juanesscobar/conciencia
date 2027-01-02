@@ -25,3 +25,5 @@ from app.modules.leadhunter.models import Lead, LeadHuntRun, LeadEvent, LeadProp
 from app.models.commercial_opportunity import CommercialOpportunity
 
 from app.models.tracking_event import TrackingEvent
+from app.models.workspace import WorkspaceRoot, WorkspaceArtifact  # noqa: F401  (Intelligent Workspace P0)
+from app.models.connect import LocalDevice, Schedule, ScheduleRun  # noqa: F401  (Connect foundation)

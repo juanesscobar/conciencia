@@ -23,7 +23,7 @@ MISSION_TYPES = [
     "architecture", "testing", "devops", "deployment", "technical-audit",
     "agent-design", "workflow-design", "automation", "integration",
     "data-analysis", "product-research", "competitive-research",
-    "technical-discovery", "lead-research", "technical-proposal",
+    "technical-discovery", "lead-research", "technical-proposal", "workspace-audit",
 ]
 
 # Estados del ciclo de vida

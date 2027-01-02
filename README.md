@@ -6,7 +6,7 @@
 
 **AI agents are easy to build. Running them reliably in production is the hard part.**
 
-[![Version](https://img.shields.io/badge/version-0.6.1-00ff41?style=flat-square&labelColor=0a0f1a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.7.0b1-00ff41?style=flat-square&labelColor=0a0f1a)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-00ff41?style=flat-square&labelColor=0a0f1a)](LICENSE)
 [![Stack](https://img.shields.io/badge/stack-FastAPI%20%2B%20React-00d9ff?style=flat-square&labelColor=0a0f1a)]()
 [![Tests](https://img.shields.io/badge/tests-508%20green-00ff41?style=flat-square&labelColor=0a0f1a)]()
@@ -145,6 +145,38 @@ conciencia setup --local && conciencia doctor && conciencia demo
 > 🧪 No API keys? The LLM Harness runs in **simulated mode** and semantic search
 > uses deterministic simulated embeddings — explore the whole control plane
 > without spending a cent.
+
+### D. Local workspace (Intelligent Workspace P0)
+
+Authorize specific folders (never the whole computer), build a local index and search it offline:
+
+```powershell
+conciencia workspace add "C:\\work\\my-project"      # registers the root + project (idempotent)
+conciencia workspace scan                          # inventory: files, size, sha256, language, category, bounded excerpts
+conciencia workspace search "release checklist"    # local lexical search (SQLite FTS5, LIKE fallback)
+conciencia workspace doctor                        # per-root checks: path, git, stack, metadata, index, project
+conciencia workspace summary                       # observed facts / inferences / unavailable data + sources
+```
+
+Roots are explicit and revocable (`workspace remove`), secret-like files (`.env*`, keys, databases, logs) and
+dependency/build directories are never indexed, and discovery never executes project code.
+Design and evidence: `docs/workspace/` (capability matrix, gap analysis, ADRs, roadmap P1-P4).
+
+
+### E. Workspace Hub (local dashboard, no Node.js)
+
+```powershell
+conciencia hub                                       # read-only dashboard on http://127.0.0.1:8791/
+conciencia mcp token-create --label hub --kind hub   # token for the Hub (printed once)
+```
+
+The Hub is a single-file page served by the Python process itself — no frontend build, no account, no API
+keys, no outbound network. Views: **Home · Workspace · Context · Intelligence · Mission Control · Connect**,
+with `Ctrl+K` search, light/dark themes, `es/en/pt` and Essential / Operator modes. It is read-only, binds
+to loopback and keeps the token in `sessionStorage` only (Sign out clears it). Hub tokens (`--kind hub`) are
+separate from MCP tokens (`--kind mcp`). Screenshots: `docs/product/screenshots/`.
+Connected workspace (device enrollment, sync push/pull, OAuth) is in progress and is never faked: the Hub
+shows `remote: not_available` until a staging/Control Plane endpoint actually exists.
 
 **Complete walkthrough** (web UI, CLI and API): [📖 docs/USAGE.md](docs/USAGE.md)
 

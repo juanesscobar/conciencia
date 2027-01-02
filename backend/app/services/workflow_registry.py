@@ -52,6 +52,7 @@ DESIGN = [
 
 
 WORKFLOW_REGISTRY: dict[str, list[dict]] = {
+    "workspace-audit": [{"name": "workspace_audit", "deterministic": "workspace.audit", "capabilities": [], "timeout": 120}],
     "research": RESEARCH,
     "software-development": DEVELOPMENT,
     "code-review": [_step("review", ["code_review"], 600), _step("report", ["reporting"])],

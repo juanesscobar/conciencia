@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "conciencia-platform"
-version = "0.6.1"
+version = "0.7.0b1"
 description = "Conciencia Platform - Mission Orchestration Control Plane (CLI: conciencia)"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -56,8 +56,11 @@ worker = [
     "flower==2.0.1",
     "apscheduler==3.11.2",
 ]
+recovery = [
+    "cryptography>=42.0",
+]
 all = [
-    "conciencia-platform[web,agents,worker,dev]",
+    "conciencia-platform[web,agents,worker,dev,recovery]",
 ]
 
 [project.scripts]

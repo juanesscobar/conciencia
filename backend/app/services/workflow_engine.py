@@ -252,6 +252,21 @@ def _run_step(db: Session, step: dict, wf: Workflow,
     empty_meta: dict = {"runtime": None, "provider": None, "model": None,
                         "tokens": {}, "duration_ms": None, "simulated": False,
                         "actions": [], "tool_calls": [], "agent_name": None, "agent_id": None}
+    if step.get("deterministic") == "workspace.audit":
+        try:
+            from app.services import scheduler_service as _sch
+
+            audit = _sch._workspace_audit(db)
+            meta = {"runtime": "deterministic-workspace", "provider": "none", "model": "deterministic",
+                    "tokens": {}, "duration_ms": 0, "simulated": False,
+                    "actions": ["workspace.audit"], "tool_calls": [],
+                    "agent_name": "workspace-audit", "agent_id": None, "audit": audit}
+            return ("workspace audit completed: " + audit["digest"], None, 0.0, meta)
+        except Exception as exc:  # noqa: BLE001
+            return None, f"workspace audit failed: {type(exc).__name__}: {exc}", 0.0, {
+                "runtime": "deterministic-workspace", "provider": "none", "model": "deterministic",
+                "tokens": {}, "duration_ms": 0, "simulated": False, "actions": [], "tool_calls": [],
+                "agent_name": "workspace-audit", "agent_id": None}
     task_text = step.get("task") or step.get("task_text")
     agent_id = step.get("agent_id")
     runtime_hint = step.get("runtime") or None

@@ -62,4 +62,7 @@ def test_me_without_token(client):
     res = client.get("/api/v1/auth/me")
     # HTTPBearer(auto_error=True) responde 403 cuando el header falta por completo
     # (401 solo cuando hay header pero el token es inválido) — verificado en el audit.
-    assert res.status_code == 403
+    # HTTPBearer(auto_error=True): older FastAPI answered 403 for a missing header; newer
+    # versions answer 401. Both mean "not authenticated" and the handler is never reached.
+    assert res.status_code in (401, 403)
+    assert res.status_code != 200

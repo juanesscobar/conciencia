@@ -333,7 +333,7 @@ def test_demo_runs_simulated_mission_end_to_end(db, monkeypatch):
 
 def test_pyproject_ships_app_package_and_version_061():
     text = (REPO_ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "0.6.1"' in text
+    assert 'version = "0.7.0b1"' in text
     assert 'include = ["app*"]' in text  # DX-008: wheel must include app/*
 
 

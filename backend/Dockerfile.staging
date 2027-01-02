@@ -1,0 +1,24 @@
+# Lightweight PRIVATE STAGING image (Update 4.0).
+# Only the core CLI deps (no gunicorn/FastAPI/Postgres/Redis/LangChain), no production entrypoint.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    CONCIENCIA_HOME=/data \
+    CONCIENCIA_STAGING=1
+
+WORKDIR /app
+
+COPY pyproject.toml cli.py ./
+COPY app ./app
+COPY entrypoint.staging.sh ./
+# Minimal system deps: none required at runtime (stdlib sqlite3 included in the official image).
+RUN pip install --no-cache-dir . && chmod +x entrypoint.staging.sh
+
+EXPOSE 8790
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+  CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8790/health',timeout=3)"
+
+ENTRYPOINT ["./entrypoint.staging.sh"]

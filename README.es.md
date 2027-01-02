@@ -64,6 +64,22 @@ Abrí `http://localhost` — el admin se crea con `LOCAL_ADMIN_PASSWORD` (ver `.
 > semántica usa embeddings simulados determinísticos — explorá todo el control
 > plane sin gastar un centavo.
 
+
+### E. Workspace Hub (dashboard local, sin Node.js)
+
+```powershell
+conciencia hub                                       # dashboard read-only en http://127.0.0.1:8791/
+conciencia mcp token-create --label hub --kind hub   # token para el Hub (se muestra una vez)
+```
+
+El Hub es una página autocontenida servida por el propio proceso Python: sin build de frontend, sin cuenta,
+sin API keys y sin red saliente. Vistas: **Home · Workspace · Context · Intelligence · Mission Control ·
+Connect**, con búsqueda `Ctrl+K`, tema claro/oscuro, `es/en/pt` y modos Essential / Operator. Es read-only,
+escucha en loopback y guarda el token sólo en `sessionStorage` (Salir lo limpia). Los tokens del Hub
+(`--kind hub`) son distintos de los de MCP (`--kind mcp`). Capturas: `docs/product/screenshots/`.
+El workspace conectado (enrollment de dispositivos, sync push/pull, OAuth) está en curso y no se simula:
+el Hub muestra `remote: not_available` hasta que exista un endpoint real de staging / Control Plane.
+
 **Walkthrough completo** (web, CLI y API): [📖 docs/USAGE.md](docs/USAGE.md)
 
 ---
