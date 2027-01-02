@@ -32,9 +32,12 @@ def test_hub_index_serves_dashboard_with_sections(db):
     try:
         status, html = _get(base + "/")
         assert status == 200
-        for section in ("Overview", "Workspaces", "Devices", "Context Vault", "Missions",
-                        "Deliverables", "Connections", "Scheduler", "Backup", "Security"):
+        for section in ("Home", "Workspace", "Context", "Intelligence", "Mission Control", "Connect"):
             assert section in html, section
+        # unified dashboard capabilities (Update 4.1)
+        for feature in ("Ctrl", "data-theme", "hub_lang", "operator", "essencial", "api/hub/overview",
+                        "Workspaces", "Devices", "Scheduler", "Backup", "Security"):
+            assert feature in html, feature
         assert "/api/hub/overview" in html
     finally:
         server.shutdown()
